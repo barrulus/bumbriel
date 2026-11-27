@@ -32,6 +32,7 @@
 // commit like REQUEST_FULLSCREEN, the way an application that opens fullscreen (satty --fullscreen) does.
 // REQUEST_FULLSCREEN_BEFORE_INITIAL_COMMIT includes the request in the first configure. FULLSCREEN_OUTPUT names
 // the output supplied to fullscreen requests, including the `f` command.
+// REQUEST_FULLSCREEN_AFTER_CONFIGURE requests fullscreen after the initial configure but before mapping a buffer.
 // REPAINT_ON_STDIN makes R/G/B request a frame callback, then commit a fresh red/green/blue buffer.
 // FILL_COLOR=<ARGB> paints the buffer that colour (default 0xFF5577AA), so screenshots can tell windows apart.
 // OPAQUE_BUFFER uses XRGB so the compositor can cull completely covered clients.
@@ -166,6 +167,7 @@ namespace {
     std::deque<HeldConfigure> heldConfigures;
     bool requestFullscreen = false;
     bool requestFullscreenBeforeMap = false;
+    bool requestFullscreenAfterConfigure = false;
     bool fullscreenRequested = false;
     const char* fullscreenOutputName = nullptr;
     wl_output* fullscreenOutput = nullptr;
@@ -533,6 +535,12 @@ namespace {
       return;
     }
     if (state.closed) {
+      return;
+    }
+    if (state.requestFullscreenAfterConfigure && !state.fullscreenRequested) {
+      xdg_toplevel_set_fullscreen(state.toplevel, nullptr);
+      wl_surface_commit(state.surface);
+      state.fullscreenRequested = true;
       return;
     }
     if (state.requestMaximizedAfterConfigure && !state.maximizeRequested) {
@@ -975,6 +983,7 @@ int main(int argc, char** argv) {
   if (state.fullscreenOutputName != nullptr && state.fullscreenOutputName[0] == '\0') {
     state.fullscreenOutputName = nullptr;
   }
+  state.requestFullscreenAfterConfigure = std::getenv("REQUEST_FULLSCREEN_AFTER_CONFIGURE") != nullptr;
   state.requestHdr = std::getenv("COLOR_HDR") != nullptr;
   state.requestWindowsScrgb = std::getenv("COLOR_WINDOWS_SCRGB") != nullptr;
   state.requestWindowsBt2100 = std::getenv("COLOR_WINDOWS_BT2100") != nullptr;

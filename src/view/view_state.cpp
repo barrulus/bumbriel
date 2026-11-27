@@ -489,6 +489,10 @@ namespace umbriel {
       setWindowedFullscreen(requested);
       return;
     }
+    if (requested && !scheduledFullscreen() && resolvedRules().windowedFullscreen.value_or(false)) {
+      setWindowedFullscreen(true);
+      return;
+    }
     if (!requested && scheduledFullscreen() && m_xCompositorFullscreen) {
       kLog.debug("request_fullscreen denied for compositor-owned X11 '{}'", appId() != nullptr ? appId() : "?");
       reassertRoleState();
