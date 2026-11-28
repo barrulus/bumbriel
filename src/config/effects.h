@@ -96,7 +96,18 @@ namespace umbriel {
     bool operator==(const EffectPool&) const = default;
   };
 
+  struct CurvatureSettings {
+    bool enabled = false;
+    bool fullscreen = false;
+    double horizontal = 0.12;
+    double vertical = 0.08;
+    int durationMs = 180;
+    bool operator==(const CurvatureSettings&) const = default;
+  };
+
   struct Effects {
+    CurvatureSettings curvature;
+
     std::vector<EffectPreset> presets;
     std::vector<EffectPool> pools;
     std::string border; // "" = off

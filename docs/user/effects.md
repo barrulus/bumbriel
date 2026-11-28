@@ -245,3 +245,38 @@ Referenced presets compile at startup, on effects reload, and during runtime act
 ## Cost
 
 Unreferenced presets and pools add no rendering work. Named keybinds and enabled hot corners prepare programs before use; selections retain bookkeeping state. A border effect renders the ring through a capture and one program pass per frame on each window it draws: the focused window, and eligible unfocused windows allowed by the global setting or a window rule. It requests extra frames only while its program reads `umbriel_time` and its clock advances, capped by `max_fps`. Light adds a second program pass and a blurred pyramid where the ring draws, and a blend on every output its light reaches. A window effect copies the pixels under the window and runs one pass per window per frame. Screen and cursor effects each run one pass over the output or the radius square and disable direct scanout on that output. Drag physics costs only while a window is held or settling. With `in_capture = false`, a pending screencopy or image-copy capture of an output composes its frame twice whenever any window, screen, or cursor effect is visible on that output.
+
+## Curved windows (prototype)
+
+Curvature bends a window's content, title bar and border together, and its shadow follows the resulting silhouette. The desktop and windows behind show through outside that silhouette. Input follows the curve, including while it animates. Floating resize grips follow the curved edges with the existing six-pixel grab band, measured before curvature. Tiled windows retain their rectangular layout slots and existing modifier-based resize controls.
+
+Curvature is independent of window shaders. Remove any coordinate bending and black bezel from a CRT shader when combining it with this feature; keep its scanlines, colour and glow. A window shader runs before curvature.
+
+```toml
+[effects.curvature]
+enabled = false
+horizontal = 0.12
+vertical = 0.08
+duration_ms = 180
+fullscreen = false
+
+[[window_rule]]
+match.app_id = "^my-app$"
+curved = true
+```
+
+These are the defaults. Horizontal and vertical strengths range from `0.0` to `0.35`; zero on both axes is flat. `duration_ms` ranges from 0 to 2000, with zero switching immediately. Disabling animations also switches immediately.
+
+Rules can independently override `curved`, `curvature_horizontal`, `curvature_vertical`, and `curvature_fullscreen`. The last matching rule setting each field wins. `curvature_fullscreen = true` permits an enabled curve in fullscreen; it does not enable curvature on an otherwise flat window.
+
+```sh
+umbriel msg window-toggle-curvature
+umbriel msg window-toggle-curvature <window-id>
+umbriel msg window-reset-curvature <window-id>
+```
+
+Toggle overrides the rule for that window. Normal and fullscreen modes have separate overrides: toggling in fullscreen permits or disables curvature there without changing the normal mode. Reset clears both overrides and restores the rules. Runtime overrides are not written to configuration.
+
+XDG menus and tooltips stay flat and move with their transformed anchor. Nested menus remain attached to their flat parent menu. The application continues to receive ordinary surface coordinates. `windows --json` exposes `curvature` with its enabled state, current horizontal/vertical strengths and animation state.
+
+This prototype is intended for visual testing before performance tuning. Whole output captures include the shape; individual-window captures retain the application's rectangular surface. Xwayland override-redirect menus are not yet reanchored. Combining curvature with other geometry-changing animation shaders can still make their visual deformation diverge from pointer coordinates; the curvature mapping itself is shared between drawing and input.

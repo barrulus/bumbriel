@@ -1,6 +1,7 @@
 #include "config/store.h"
 #include "input/cursor.h"
 #include "input/seat.h"
+#include "input/surface_coordinates.h"
 #include "layer/layer_surface.h"
 #include "output/output.h"
 #include "overview/overview.h"
@@ -151,6 +152,19 @@ namespace umbriel {
     if (m_server->viewAt(m_cursor->x, m_cursor->y, &surface, &sx, &sy) != view) {
       return;
     }
+    if (view->curvatureActive()) {
+      double nx = 0, ny = 0;
+      const double scale = surfaceScale(surface);
+      if (surfaceLocalCoordinates(m_server->scene(), surface, scale, m_cursor->x + *dx, m_cursor->y + *dy, &nx, &ny)) {
+        nx = std::clamp(nx, 0.0, static_cast<double>(surface->current.width) - 0.01);
+        ny = std::clamp(ny, 0.0, static_cast<double>(surface->current.height) - 0.01);
+        double lx = m_cursor->x, ly = m_cursor->y;
+        surfaceLayoutCoordinates(m_server->scene(), surface, scale, nx, ny, &lx, &ly);
+        *dx = lx - m_cursor->x;
+        *dy = ly - m_cursor->y;
+      }
+      return;
+    }
     pixman_region32_t region{};
     pixman_region32_init_rect(&region, bounds.x, bounds.y, bounds.width, bounds.height);
     double x = 0;
@@ -181,6 +195,12 @@ namespace umbriel {
     double sy = seat->pointer_state.sy;
     double lx = m_cursor->x + ((constraint->current.cursor_hint.x - sx) / scale);
     double ly = m_cursor->y + ((constraint->current.cursor_hint.y - sy) / scale);
+    if (View* view = View::fromSurface(constraint->surface); view != nullptr && view->curvatureActive()) {
+      surfaceLayoutCoordinates(
+          m_server->scene(), constraint->surface, scale, constraint->current.cursor_hint.x,
+          constraint->current.cursor_hint.y, &lx, &ly
+      );
+    }
     wlr_cursor_warp(m_cursor, nullptr, lx, ly);
     forwardEffectPointer();
     // Keep wlroots' surface-local pointer state in sync with the layout
@@ -215,7 +235,18 @@ namespace umbriel {
 
     double confinedX = 0;
     double confinedY = 0;
-    const bool ok = wlr_region_confine(region, sx, sy, sx + (*dx * scale), sy + (*dy * scale), &confinedX, &confinedY);
+    double nextX = sx + *dx * scale, nextY = sy + *dy * scale;
+    View* view = View::fromSurface(m_activeConstraint->surface);
+    const bool curved = view != nullptr && view->curvatureActive();
+    if (curved) {
+      surfaceLocalCoordinates(
+          m_server->scene(), m_activeConstraint->surface, scale, m_cursor->x, m_cursor->y, &sx, &sy
+      );
+      surfaceLocalCoordinates(
+          m_server->scene(), m_activeConstraint->surface, scale, m_cursor->x + *dx, m_cursor->y + *dy, &nextX, &nextY
+      );
+    }
+    const bool ok = wlr_region_confine(region, sx, sy, nextX, nextY, &confinedX, &confinedY);
     if (region == &fullSurface) {
       pixman_region32_fini(&fullSurface);
     }
@@ -225,6 +256,15 @@ namespace umbriel {
 
     *dx = (confinedX - sx) / scale;
     *dy = (confinedY - sy) / scale;
+    if (curved) {
+      double lx = m_cursor->x, ly = m_cursor->y;
+      if (surfaceLayoutCoordinates(
+              m_server->scene(), m_activeConstraint->surface, scale, confinedX, confinedY, &lx, &ly
+          )) {
+        *dx = lx - m_cursor->x;
+        *dy = ly - m_cursor->y;
+      }
+    }
     return true;
   }
 

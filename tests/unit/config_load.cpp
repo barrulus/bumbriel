@@ -6018,4 +6018,32 @@ UMBRIEL_TEST(globalShortcutRuntimeOverridesUseTheDeclaredSchemaAndValidation) {
   CHECK_EQ(store.config().globalShortcuts.at("org.test.App").at("action.with.dots"), "F16");
 }
 
+UMBRIEL_TEST(curvatureSettingsAndRules) {
+  TempConfig file;
+  file.write(R"(
+[effects.curvature]
+horizontal = 0.2
+vertical = 0.15
+duration_ms = 250
+[[window_rule]]
+match.app_id = "^curved$"
+curved = true
+curvature_horizontal = 0.3
+curvature_fullscreen = true
+)");
+  auto& store = umbriel::configStore();
+  store.load(file.path().c_str());
+  const auto& settings = store.config();
+  CHECK(!settings.effects.curvature.enabled);
+  CHECK(!settings.effects.curvature.fullscreen);
+  CHECK_EQ(settings.effects.curvature.horizontal, 0.2);
+  CHECK_EQ(settings.effects.curvature.vertical, 0.15);
+  CHECK_EQ(settings.effects.curvature.durationMs, 250);
+  CHECK_EQ(settings.windowRules.size(), 1U);
+  CHECK(settings.windowRules.front().curved.value_or(false));
+  CHECK(settings.windowRules.front().curvatureFullscreen.value_or(false));
+  CHECK_EQ(settings.windowRules.front().curvatureHorizontal.value_or(0), 0.3);
+  CHECK(!containsDiagnostic(store, "unknown"));
+}
+
 int main() { return RUN_TESTS(); }

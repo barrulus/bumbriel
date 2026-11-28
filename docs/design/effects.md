@@ -38,7 +38,7 @@ The built-in fade and drag deformation retain their existing preparation and ani
 
 ## Attachment
 
-Every node carries up to 13 slots ([`effect.h`](../../umbrielfx/include/umbrielfx/render/effect.h)). Descendant slots compose before ancestor slots; on one node, slots compose in index order. Slots 0-2 are persistent; the rest are transient, including drag. The class follows the slot, not whether its program reads time.
+Every node carries up to 14 slots ([`effect.h`](../../umbrielfx/include/umbrielfx/render/effect.h)). Descendant slots compose before ancestor slots; on one node, slots compose in index order. Slots 0-2 and 13 are persistent; the rest are transient, including drag. The class follows the slot, not whether its program reads time.
 
 | Index | Slot          | Node                                                                          | Class      | Mode              |
 | ----- | ------------- | ----------------------------------------------------------------------------- | ---------- | ----------------- |
@@ -55,12 +55,13 @@ Every node carries up to 13 slots ([`effect.h`](../../umbrielfx/include/umbrielf
 | 10    | layers        | layer tree or its close snapshot                                              | transient  | capture           |
 | 11    | workspaces    | output workspace view root                                                    | transient  | capture           |
 | 12    | overview      | per-output overview tree                                                      | transient  | capture           |
+| 13    | curvature     | view content tree and overview card                                           | persistent | capture           |
 
 An overview card carries the view's slots, except drag, on its tree, border, and surface tree, which holds every mirrored surface buffer as the view's surface tree holds its surfaces.
 
 The live content tree also owns the server-side title bar and attached chrome, so their pixels share window lifecycle, movement, focus dimming, and drag deformation in one capture and UV domain. Chrome bypasses its per-node lifecycle fade while a shader composites that fade. Invisible title-bar resize bands stay under the outer frame, outside animation capture bounds. Closing snapshots copy the title-bar visuals once and copy only client surface buffers into their content tree; title labels are already part of the title-bar snapshot.
 
-`wlr_scene_node_copy_animations_for_snapshot` ([`wlr_scene.c`](../../umbrielfx/types/scene/wlr_scene.c)) copies each populated slot with its current parameters, moves its feedback history, and turns light off. Slots from `windows_out` up land in `windows_in`; the rest keep their index. Nothing updates the copied slots' parameters, so their time stays frozen, and a snapshot owns no ledger instance, so it never requests frames.
+`wlr_scene_node_copy_animations_for_snapshot` ([`wlr_scene.c`](../../umbrielfx/types/scene/wlr_scene.c)) copies each populated slot with its current parameters, moves its feedback history, and turns light off. Transient slots from `windows_out` up land in `windows_in`; the rest keep their index. Nothing updates the copied slots' parameters, so their time stays frozen, and a snapshot owns no ledger instance, so it never requests frames.
 
 | Source                          | Snapshot node                                                      | Slots                                              |
 | ------------------------------- | ------------------------------------------------------------------ | -------------------------------------------------- |
@@ -81,6 +82,14 @@ A dragged window sits in the unclipped drag tree (`View::enterDragPresentation`)
 **In place.** After the subtree is drawn, `render_in_place_slots` calls `fx_render_pass_effect_in_place` ([`fx_pass.c`](../../umbrielfx/render/fx_renderer/fx_pass.c)), which copies the current target under the node's rectangle into the output's `in_place_source` offscreen buffer and runs the program with that copy as `umbriel_sample`. The result is written back unblended through `umbriel_mask`, which rounds the rectangle with the corner radii of the node's first surface buffer. When that buffer has a corner box (content inside client-side margins), the rectangle is the corner box within the node bounds, with square corners wherever the bounds cut it; without one, the rectangle is the node bounds, margins included. A failed copy skips the write-back and logs once. In-place slots never run in the unfiltered capture composition ([Capture](#capture)).
 
 **Window sampling contract.** An in-place slot reads the current target. At rest, with no enclosing capture, that is the output framebuffer after the window is drawn: the program sees, and may rewrite, the desktop visible through a translucent window. Inside an enclosing capture (drag, open, close, move, workspace, overview), it is the capture buffer: the program shades the window's own content, and the result is composited over the live desktop. The desktop beneath is not captured and not moved with the window. The overlay slot follows the same contract.
+
+## Window curvature
+
+`View::syncCurvature` binds a built-in persistent capture shader after the content node's other slots. Its normalized domain excludes flat popups and accounts for an expanded drag canvas. The capture keeps the window's own pixels separate from the desktop; persistent coverage keeps the pixels behind exposed corners available. Shadows use the existing captured-silhouette path. Closing snapshots preserve slot 13 rather than moving it into the opening slot.
+
+`fx_curvature_to_source` maps display coordinates into the rectangular client space using the same polynomial as the shader. Scene hit testing descends in stacking order and applies each node's input transform before testing its children and their clips. A miss continues behind the curved window. Retained grabs use `wlr_scene_node_to_local`; constraint hints use the reverse mapping. Invisible resize bands carry the same input transform without entering the window's capture bounds. No public scene struct grows.
+
+A top-level XDG popup owns a wrapper that moves outside the content tree while curvature is active. Its translation is the displacement of its acknowledged positioner anchor under the forward map. Nested popups inherit that translation and remain flat. Disabling curvature reparents the wrapper into the normal content tree. A separate isolated window-capture scene remains rectangular.
 
 ## Border light
 

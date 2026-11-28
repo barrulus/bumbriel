@@ -14,6 +14,7 @@
 #include "scene/surface_blur.h"
 #include "server/color_manager.h"
 #include "server/server.h"
+#include "view/popup.h"
 extern "C" {
 #include <umbrielfx/render/effect.h>
 }
@@ -290,6 +291,10 @@ namespace umbriel {
   }
 
   View::~View() {
+    for (Popup* popup : m_flatPopups) {
+      popup->detachView();
+    }
+    m_flatPopups.clear();
     clearLaunchPlacement(true, true);
     if (m_effectSelectionIdle != nullptr) {
       wl_event_source_remove(m_effectSelectionIdle);
@@ -1070,7 +1075,22 @@ namespace umbriel {
         .winX = winX,
         .winY = winY,
     };
-    const wlr_box box = calculatePopupConstraintBox(input);
+    wlr_box box = calculatePopupConstraintBox(input);
+    if (curvatureActive()) {
+      wlr_xdg_popup* rootPopup = popup;
+      while (auto* parent = wlr_xdg_popup_try_from_wlr_surface(rootPopup->parent)) {
+        rootPopup = parent;
+      }
+      auto rules = rootPopup->scheduled.rules;
+      rules.size = {0, 0};
+      rules.offset = {0, 0};
+      wlr_box anchor{};
+      wlr_xdg_positioner_rules_get_geometry(&rules, &anchor);
+      double x = anchor.x, y = anchor.y;
+      fx_curvature_to_display(&m_curvature, &x, &y);
+      box.x -= static_cast<int>(std::lround(x - anchor.x));
+      box.y -= static_cast<int>(std::lround(y - anchor.y));
+    }
     wlr_xdg_popup_unconstrain_from_box(popup, &box);
   }
 

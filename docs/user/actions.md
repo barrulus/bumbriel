@@ -162,24 +162,26 @@ Sizing rules per layout live in [Window sizing and states](window-states.md#exte
 
 `window-toggle-floating` requires a tiling layout. Windows in a stacking layout already float and cannot be tiled individually.
 
-| Action                                 | Effect                                                     |
-| -------------------------------------- | ---------------------------------------------------------- |
-| `column-hide-tab-bar`                  | Hide the focused tab group's bar; its tabs take the space  |
-| `column-move-tab-next`                 | Move the focused tab one place later among its tabs        |
-| `column-move-tab-previous`             | Move the focused tab one place earlier among its tabs      |
-| `column-set-display <normal\|tabbed>`  | Show the rows around the focused window as tabs or stacked |
-| `column-show-tab-bar`                  | Show the focused tab group's bar                           |
-| `column-toggle-tab-bar`                | Show or hide the focused tab group's bar                   |
-| `column-toggle-tabbed`                 | Tab the rows around the focused window, or stack its tabs  |
-| `window-close [<window-id>]`           | Close the focused window, or the given window              |
-| `window-kill [<window-id>]`            | Forcefully close the focused or given window's client      |
-| `window-minimize [<window-id>]`        | Minimize the focused floating window, or the given window  |
-| `window-restore-minimized`             | Restore the latest minimized window on this workspace      |
-| `window-toggle-floating [<window-id>]` | Float or tile the focused window, or the given window      |
-| `window-toggle-fullscreen`             | Toggle fullscreen or exit a window covering the focus      |
-| `window-toggle-maximize`               | Toggle full width for the focused column                   |
-| `window-toggle-maximize-to-edges`      | Toggle maximize without gaps, struts, or borders           |
-| `window-toggle-pinned`                 | Pin the focused window above other windows                 |
+| Action                                  | Effect                                                     |
+| --------------------------------------- | ---------------------------------------------------------- |
+| `column-hide-tab-bar`                   | Hide the focused tab group's bar; its tabs take the space  |
+| `column-move-tab-next`                  | Move the focused tab one place later among its tabs        |
+| `column-move-tab-previous`              | Move the focused tab one place earlier among its tabs      |
+| `column-set-display <normal\|tabbed>`   | Show the rows around the focused window as tabs or stacked |
+| `column-show-tab-bar`                   | Show the focused tab group's bar                           |
+| `column-toggle-tab-bar`                 | Show or hide the focused tab group's bar                   |
+| `column-toggle-tabbed`                  | Tab the rows around the focused window, or stack its tabs  |
+| `window-close [<window-id>]`            | Close the focused window, or the given window              |
+| `window-kill [<window-id>]`             | Forcefully close the focused or given window's client      |
+| `window-minimize [<window-id>]`         | Minimize the focused floating window, or the given window  |
+| `window-restore-minimized`              | Restore the latest minimized window on this workspace      |
+| `window-toggle-curvature [<window-id>]` | Toggle curvature on the focused or given window            |
+| `window-reset-curvature [<window-id>]`  | Restore curvature rules on the focused or given window     |
+| `window-toggle-floating [<window-id>]`  | Float or tile the focused window, or the given window      |
+| `window-toggle-fullscreen`              | Toggle fullscreen or exit a window covering the focus      |
+| `window-toggle-maximize`                | Toggle full width for the focused column                   |
+| `window-toggle-maximize-to-edges`       | Toggle maximize without gaps, struts, or borders           |
+| `window-toggle-pinned`                  | Pin the focused window above other windows                 |
 
 Which windows minimize and how they come back is described in [Minimize](window-states.md#minimize).
 

@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <umbrielfx/render/curvature.h>
 #include <utility>
 
 namespace umbriel {
@@ -412,6 +413,17 @@ namespace umbriel {
       clipBuffer(m_label);
     }
     updateColors();
+  }
+
+  void SsdFrame::setInputCurvature(const fx_curvature* curve, int contentX, int contentY) {
+    if (curve == nullptr) {
+      wlr_scene_node_set_input_curvature(&m_gripTree->node, nullptr);
+      return;
+    }
+    fx_curvature local = *curve;
+    local.box.x += contentX - m_gripTree->node.x;
+    local.box.y += contentY - m_gripTree->node.y;
+    wlr_scene_node_set_input_curvature(&m_gripTree->node, &local);
   }
 
   bool SsdFrame::contains(const wlr_scene_node* node) const {

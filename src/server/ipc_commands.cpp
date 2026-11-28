@@ -835,6 +835,12 @@ namespace umbriel {
       entry["region"] = view.region() ? nlohmann::json(windowRegionName(*view.region())) : nlohmann::json(nullptr);
       entry["border_effect"] = effectSlotJson(view.effectSlot(EffectKind::Border), true);
       entry["window_effect"] = effectSlotJson(view.effectSlot(EffectKind::Window));
+      entry["curvature"] = {
+          {"enabled", view.curvatureEnabled()},
+          {"horizontal", view.curvature().horizontal},
+          {"vertical", view.curvature().vertical},
+          {"animating", view.curvatureAnimating()}
+      };
       // Workspace-local remembered focus. Seat-global activation is reported
       // separately by `active`; scratchpad windows have no workspace focus.
       entry["focused"] = listed != nullptr && listed->focusedView() == &view;

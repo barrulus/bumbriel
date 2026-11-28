@@ -531,6 +531,10 @@ namespace umbriel {
     std::optional<std::string> borderEffect;
     std::optional<bool> borderUnfocused;
     std::optional<std::string> windowEffect;
+    std::optional<bool> curved;
+    std::optional<bool> curvatureFullscreen;
+    std::optional<double> curvatureHorizontal;
+    std::optional<double> curvatureVertical;
 
     // See RegexPatterns: the regexes are derived from the patterns, so equality compares the patterns alone.
     bool operator==(const WindowRule& other) const {
@@ -597,7 +601,11 @@ namespace umbriel {
           && shadow == other.shadow
           && borderEffect == other.borderEffect
           && borderUnfocused == other.borderUnfocused
-          && windowEffect == other.windowEffect;
+          && windowEffect == other.windowEffect
+          && curved == other.curved
+          && curvatureFullscreen == other.curvatureFullscreen
+          && curvatureHorizontal == other.curvatureHorizontal
+          && curvatureVertical == other.curvatureVertical;
     }
   };
 
@@ -650,6 +658,10 @@ namespace umbriel {
     std::optional<std::string> borderEffect;
     std::optional<bool> borderUnfocused;
     std::optional<std::string> windowEffect;
+    std::optional<bool> curved;
+    std::optional<bool> curvatureFullscreen;
+    std::optional<double> curvatureHorizontal;
+    std::optional<double> curvatureVertical;
     bool operator==(const ResolvedWindowRule&) const = default;
   };
 

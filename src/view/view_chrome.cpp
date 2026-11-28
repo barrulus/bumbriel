@@ -97,7 +97,9 @@ namespace umbriel {
     if (!wlr_scene_node_coords(&m_contentTree->node, &x, &y)) {
       return {};
     }
-    return m_ssdFrame->pointAt(lx - x, ly - y);
+    double localX = lx - x, localY = ly - y;
+    fx_curvature_to_source(&m_curvature, &localX, &localY);
+    return m_ssdFrame->pointAt(localX, localY);
   }
 
   void View::syncSsdFrame() {

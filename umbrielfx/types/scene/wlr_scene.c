@@ -25,6 +25,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <umbrielfx/render/curvature.h>
 #include <wlr/backend.h>
 #include <wlr/config.h>
 #include <wlr/render/drm_syncobj.h>
@@ -1976,7 +1977,8 @@ void wlr_scene_node_copy_animations_for_snapshot(struct wlr_scene_node* destinat
   for (unsigned slot = 0; slot < FX_ANIMATION_SLOTS; slot++) {
     if (animation->shaders[slot] != NULL) {
       // Outer lifecycle slots (closing and above) become the opening slot; every other slot keeps its index.
-      const unsigned destination_slot = slot >= FX_SLOT_WINDOWS_OUT ? FX_SLOT_WINDOWS_IN : slot;
+      const unsigned destination_slot =
+          slot >= FX_SLOT_WINDOWS_OUT && slot != FX_SLOT_CURVATURE ? FX_SLOT_WINDOWS_IN : slot;
       struct fx_animation_parameters frozen = animation->parameters[slot];
       frozen.light.enabled = false;
       wlr_scene_node_set_animation(destination, destination_slot, animation->shaders[slot], &frozen);
@@ -3355,6 +3357,89 @@ void wlr_scene_node_for_each_buffer(
   scene_node_for_each_scene_buffer(node, 0, 0, user_iterator, user_data);
 }
 
+struct scene_input_curvature {
+  struct wlr_addon addon;
+  struct fx_curvature value;
+};
+static void input_curvature_destroy(struct wlr_addon* addon) {
+  struct scene_input_curvature* c = wl_container_of(addon, c, addon);
+  wlr_addon_finish(addon);
+  free(c);
+}
+static const struct wlr_addon_interface input_curvature_impl = {
+    .name = "input_curvature",
+    .destroy = input_curvature_destroy,
+};
+static struct scene_input_curvature* input_curvature_get(struct wlr_scene_node* node) {
+  struct wlr_addon* addon = wlr_addon_find(&node->addons, &input_curvature_impl, &input_curvature_impl);
+  if (addon == NULL) {
+    return NULL;
+  }
+  struct scene_input_curvature* c = wl_container_of(addon, c, addon);
+  return c;
+}
+void wlr_scene_node_set_input_curvature(struct wlr_scene_node* node, const struct fx_curvature* curvature) {
+  struct scene_input_curvature* c = input_curvature_get(node);
+  if (curvature == NULL || (curvature->horizontal == 0 && curvature->vertical == 0)) {
+    if (c != NULL) {
+      input_curvature_destroy(&c->addon);
+    }
+    return;
+  }
+  if (c == NULL) {
+    c = calloc(1, sizeof(*c));
+    if (c == NULL) {
+      return;
+    }
+    wlr_addon_init(&c->addon, &node->addons, &input_curvature_impl, &input_curvature_impl);
+  }
+  c->value = *curvature;
+}
+static void scene_input_to_source(struct wlr_scene_node* node, double* x, double* y) {
+  struct scene_input_curvature* c = input_curvature_get(node);
+  if (c != NULL) {
+    fx_curvature_to_source(&c->value, x, y);
+  }
+}
+static bool scene_input_inside_clip(struct wlr_scene_node* node, double x, double y) {
+  pixman_region32_t clip;
+  pixman_region32_init(&clip);
+  bool inside =
+      !scene_node_local_clip(node, 0, 0, &clip) || pixman_region32_contains_point(&clip, floor(x), floor(y), NULL);
+  pixman_region32_fini(&clip);
+  return inside;
+}
+static bool scene_input_to_local(struct wlr_scene_node* node, double lx, double ly, double* x, double* y, bool clip) {
+  if (!node->enabled) {
+    return false;
+  }
+  if (node->parent != NULL && !scene_input_to_local(&node->parent->node, lx, ly, &lx, &ly, clip)) {
+    return false;
+  }
+  *x = lx - node->x;
+  *y = ly - node->y;
+  scene_input_to_source(node, x, y);
+  return !clip || scene_input_inside_clip(node, *x, *y);
+}
+bool wlr_scene_node_to_local(struct wlr_scene_node* node, double lx, double ly, double* x, double* y) {
+  return scene_input_to_local(node, lx, ly, x, y, false);
+}
+
+void wlr_scene_node_from_local(struct wlr_scene_node* node, double x, double y, double* lx, double* ly) {
+  struct scene_input_curvature* c = input_curvature_get(node);
+  if (c != NULL) {
+    fx_curvature_to_display(&c->value, &x, &y);
+  }
+  x += node->x;
+  y += node->y;
+  if (node->parent != NULL) {
+    wlr_scene_node_from_local(&node->parent->node, x, y, lx, ly);
+  } else {
+    *lx = x;
+    *ly = y;
+  }
+}
+
 struct node_at_data {
   const struct wlr_scene_node* excluded;
   double lx, ly;
@@ -3419,6 +3504,37 @@ scene_node_at_iterator(struct wlr_scene_node* node, int lx, int ly, const pixman
   return true;
 }
 
+// Descend in stacking order, mapping the point before testing child bounds.
+// A rejected curved corner continues to the sibling behind it.
+static bool scene_input_at(struct wlr_scene_node* node, double x, double y, struct node_at_data* data) {
+  if (!node->enabled || node == data->excluded) {
+    return false;
+  }
+  x -= node->x;
+  y -= node->y;
+  scene_input_to_source(node, &x, &y);
+  if (!scene_input_inside_clip(node, x, y)) {
+    return false;
+  }
+  if (node->type == WLR_SCENE_NODE_TREE) {
+    struct wlr_scene_node* child;
+    wl_list_for_each_reverse(child, &wlr_scene_tree_from_node(node)->children, link) {
+      if (scene_input_at(child, x, y, data)) {
+        return true;
+      }
+    }
+    return false;
+  }
+  int width, height;
+  scene_node_get_size(node, &width, &height);
+  if (x < 0 || y < 0 || x >= width || y >= height) {
+    return false;
+  }
+  data->lx = x;
+  data->ly = y;
+  return scene_node_at_iterator(node, 0, 0, NULL, data);
+}
+
 struct wlr_scene_node* wlr_scene_node_at(struct wlr_scene_node* node, double lx, double ly, double* nx, double* ny) {
   return wlr_scene_node_at_excluding(node, lx, ly, nx, ny, NULL);
 }
@@ -3426,11 +3542,14 @@ struct wlr_scene_node* wlr_scene_node_at(struct wlr_scene_node* node, double lx,
 struct wlr_scene_node* wlr_scene_node_at_excluding(
     struct wlr_scene_node* node, double lx, double ly, double* nx, double* ny, const struct wlr_scene_node* excluded
 ) {
-  struct wlr_box box = {.x = floor(lx), .y = floor(ly), .width = 1, .height = 1};
-
-  struct node_at_data data = {.excluded = excluded, .lx = lx, .ly = ly};
-
-  if (scene_nodes_in_box(node, &box, scene_node_at_iterator, &data)) {
+  // Preserve ancestor clipping when the search starts below the scene root.
+  struct node_at_data data = {.excluded = excluded};
+  if (node->parent != NULL) {
+    if (!scene_input_to_local(&node->parent->node, lx, ly, &lx, &ly, true)) {
+      return NULL;
+    }
+  }
+  if (scene_input_at(node, lx, ly, &data)) {
     if (nx) {
       *nx = data.rx;
     }

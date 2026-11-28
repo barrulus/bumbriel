@@ -77,6 +77,8 @@ namespace umbriel {
     ToggleMaximizeToEdges,
     ToggleFullscreen,
     ToggleFloating,
+    WindowToggleCurvature,
+    WindowResetCurvature,
     TogglePinned,
     WindowFocusNext,
     WorkspaceSwitch,

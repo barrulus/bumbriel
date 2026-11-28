@@ -866,6 +866,7 @@ core_sources = files(
   'src/view/view_foreign.cpp',
   'src/view/view_role.cpp',
   'src/view/view_animation.cpp',
+  'src/view/view_curvature.cpp',
   'src/view/view_attachment.cpp',
   'src/view/view_chrome.cpp',
   'src/view/view_floating.cpp',

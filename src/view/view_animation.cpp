@@ -864,6 +864,7 @@ namespace umbriel {
       wlr_scene_node_set_animation(&target->node, FX_SLOT_DRAG, nullptr, nullptr);
       m_dragSlotBound = false;
     }
+    syncCurvature(target, ownTrees);
     bindAnimationEffect(&target->node, AnimationEvent::DimUnfocused, m_focusDim);
     bindAnimationEffect(&target->node, m_inScratchpad ? AnimationEvent::Scratchpad : AnimationEvent::WindowsIn, m_fade);
     wlr_scene_node_set_animation(
@@ -1011,6 +1012,11 @@ namespace umbriel {
       setFadeAlpha(m_fadeAlpha);
       active = active || m_focusDim.animating();
     }
+    const bool curveX = m_curvatureHorizontal.tick(nowMsec);
+    const bool curveY = m_curvatureVertical.tick(nowMsec);
+    if (curveX || curveY) {
+      active = m_curvatureHorizontal.animating() || m_curvatureVertical.animating() || active;
+    }
     const bool opacityChanged = m_ruleOpacity.tick(nowMsec);
     const bool blurChanged = m_ruleBlur.tick(nowMsec);
     if (opacityChanged || blurChanged) {
@@ -1084,6 +1090,8 @@ namespace umbriel {
         || m_ruleBlur.animating()
         || m_focusDim.animating()
         || m_modalShadeAlpha.animating()
+        || m_curvatureHorizontal.animating()
+        || m_curvatureVertical.animating()
         || m_dragPhysics.active();
   }
 

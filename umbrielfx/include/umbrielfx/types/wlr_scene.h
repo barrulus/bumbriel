@@ -1359,4 +1359,12 @@ void wlr_scene_layer_surface_v1_configure(
  */
 struct wlr_scene_tree* wlr_scene_drag_icon_create(struct wlr_scene_tree* parent, struct wlr_drag_icon* drag_icon);
 
+// Curvature is a presentation transform, separate from client surface geometry.
+struct fx_curvature;
+void wlr_scene_node_set_input_curvature(struct wlr_scene_node* node, const struct fx_curvature* curvature);
+// Map layout coordinates through every ancestor transform, including for grabs
+// outside the surface. No input-region or clip rejection is performed.
+bool wlr_scene_node_to_local(struct wlr_scene_node* node, double lx, double ly, double* x, double* y);
+void wlr_scene_node_from_local(struct wlr_scene_node* node, double x, double y, double* lx, double* ly);
+
 #endif

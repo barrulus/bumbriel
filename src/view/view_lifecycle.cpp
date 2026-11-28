@@ -318,6 +318,16 @@ namespace umbriel {
       m_workspace->group()->restoreLaunchWorkspace(*m_workspace);
     }
     m_effects.resetSlots();
+    m_curvatureOverride.reset();
+    m_curvatureFullscreenOverride.reset();
+    m_curvatureHorizontal.snap(0);
+    m_curvatureVertical.snap(0);
+    m_curvature = {};
+    m_curvatureEnabled = false;
+    wlr_scene_node_set_input_curvature(&m_contentTree->node, nullptr);
+    if (m_ssdFrame) {
+      m_ssdFrame->setInputCurvature(nullptr, 0, 0);
+    }
     m_tiledOpeningDeferred = false;
     m_presentedTiledBox = {};
     m_acceptClientMaximizeRequests = config().general.honorRestoredMaximize;
@@ -786,6 +796,16 @@ namespace umbriel {
     }
     m_effects.detach();
     m_effects.resetSlots();
+    m_curvatureOverride.reset();
+    m_curvatureFullscreenOverride.reset();
+    m_curvatureHorizontal.snap(0);
+    m_curvatureVertical.snap(0);
+    m_curvature = {};
+    m_curvatureEnabled = false;
+    wlr_scene_node_set_input_curvature(&m_contentTree->node, nullptr);
+    if (m_ssdFrame) {
+      m_ssdFrame->setInputCurvature(nullptr, 0, 0);
+    }
     if (hadRuntimeEffects) {
       m_server->effects().prepare(m_server->renderer());
     }

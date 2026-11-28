@@ -7,6 +7,7 @@
 #include "wlr.h"
 
 #include <cassert>
+#include <cmath>
 
 namespace umbriel {
 
@@ -16,11 +17,37 @@ namespace umbriel {
       assert(parent != nullptr);
       parentTree = static_cast<wlr_scene_tree*>(parent->data);
     }
+    View* owner = View::fromSurface(m_popup->parent);
+    if (owner != nullptr && m_popup->parent == owner->rootSurface()) {
+      m_view = owner;
+      m_flatTree = wlr_scene_tree_create(owner->sceneTree());
+      m_flatTree->node.data = sceneNodeData(owner);
+      parentTree = m_flatTree;
+      m_flatDestroy.notify = [](wl_listener* listener, void*) {
+        Popup* self = wl_container_of(listener, self, m_flatDestroy);
+        wl_list_remove(&self->m_flatDestroy.link);
+        self->m_flatTree = nullptr;
+      };
+      wl_signal_add(&m_flatTree->node.events.destroy, &m_flatDestroy);
+      owner->registerFlatPopup(this);
+    }
     m_popup->base->data = wlr_scene_xdg_surface_create(parentTree, m_popup->base);
     if (captureTree != nullptr) {
       wlr_scene_xdg_surface_create(captureTree, m_popup->base);
     }
 
+    m_ackConfigure.notify = [](wl_listener* listener, void* data) {
+      Popup* self = wl_container_of(listener, self, m_ackConfigure);
+      const auto* configure = static_cast<wlr_xdg_surface_configure*>(data);
+      auto rules = configure->popup_configure->rules;
+      rules.size = {0, 0};
+      rules.offset = {0, 0};
+      wlr_box anchor{};
+      wlr_xdg_positioner_rules_get_geometry(&rules, &anchor);
+      self->m_pendingAnchorX = anchor.x;
+      self->m_pendingAnchorY = anchor.y;
+    };
+    wl_signal_add(&m_popup->base->events.ack_configure, &m_ackConfigure);
     m_commit.notify = onCommit;
     wl_signal_add(&m_popup->base->surface->events.commit, &m_commit);
     m_reposition.notify = onReposition;
@@ -36,7 +63,14 @@ namespace umbriel {
   }
 
   Popup::~Popup() {
+    if (m_view != nullptr) {
+      m_view->unregisterFlatPopup(this);
+    }
+    if (m_flatTree != nullptr) {
+      wlr_scene_node_destroy(&m_flatTree->node);
+    }
     if (m_commit.link.next != nullptr) {
+      wl_list_remove(&m_ackConfigure.link);
       wl_list_remove(&m_commit.link);
       wl_list_remove(&m_reposition.link);
       wl_list_remove(&m_configure.link);
@@ -77,7 +111,33 @@ namespace umbriel {
     self->handleDestroy();
   }
 
+  void Popup::syncCurvature() {
+    if (m_view == nullptr || m_flatTree == nullptr) {
+      return;
+    }
+    auto* root = static_cast<wlr_scene_tree*>(m_view->toplevel()->base->data);
+    // The positioner's anchor rectangle is in the parent's window geometry.
+    // Translating the whole popup preserves gravity, offsets and submenu layout.
+    double x = m_anchorX;
+    double y = m_anchorY;
+    const double sourceX = x, sourceY = y;
+    fx_curvature_to_display(&m_view->curvature(), &x, &y);
+    const bool curved = m_view->curvatureActive();
+    wlr_scene_tree* parent = curved ? m_view->sceneTree() : root;
+    if (m_flatTree->node.parent != parent) {
+      wlr_scene_node_reparent(&m_flatTree->node, parent);
+    }
+    wlr_scene_node_set_position(
+        &m_flatTree->node, curved ? root->node.x + static_cast<int>(std::lround(x - sourceX)) : 0,
+        curved ? root->node.y + static_cast<int>(std::lround(y - sourceY)) : 0
+    );
+    wlr_scene_node_set_enabled(&m_flatTree->node, root->node.enabled);
+  }
+
   void Popup::handleCommit() {
+    m_anchorX = m_pendingAnchorX;
+    m_anchorY = m_pendingAnchorY;
+    syncCurvature();
     const wlr_box& geometry = m_popup->base->geometry;
     SurfaceBlurOptions blurOptions;
     if (LayerSurface* layer = LayerSurface::fromSurface(m_popup->parent)) {
@@ -150,6 +210,7 @@ namespace umbriel {
   }
 
   void Popup::handleDestroy() {
+    wl_list_remove(&m_ackConfigure.link);
     wl_list_remove(&m_commit.link);
     wl_list_remove(&m_reposition.link);
     wl_list_remove(&m_configure.link);

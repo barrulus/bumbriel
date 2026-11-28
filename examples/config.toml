@@ -504,3 +504,13 @@ action = "overview-open"
 # match.namespace = "^vicinae$"
 # dim_behind = 0.5
 # Window rules accept dim_behind too: https://docs.noctalia.dev/umbriel/window-rules-appearance/#dim-behind
+
+# Curved-window prototype: see examples/curved-windows.toml and the Effects guide.
+# [effects.curvature]
+# enabled = false
+# horizontal = 0.12
+# vertical = 0.08
+# duration_ms = 180
+# fullscreen = false
+# A window rule can set curved = true, curvature_horizontal, curvature_vertical,
+# and curvature_fullscreen. Toggle with `umbriel msg window-toggle-curvature`.

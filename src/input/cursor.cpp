@@ -6,6 +6,7 @@
 #include "input/gestures.h"
 #include "input/input_capture.h"
 #include "input/seat.h"
+#include "input/surface_coordinates.h"
 #include "input/toplevel_drag.h"
 #include "input/xcursor_matcher.h"
 #include "layer/layer_surface.h"
@@ -97,50 +98,6 @@ namespace umbriel {
       const std::optional<Config::Input::Touchpad::ScrollFactor>& factor = config().input.touchpad.scrollFactor;
       const double windowFactor = view != nullptr ? view->touchpadScrollFactor() : 1.0;
       return windowFactor * (factor ? (vertical ? factor->vertical : factor->horizontal).value_or(1.0) : 1.0);
-    }
-
-    // `scale` is the surface-local units per layout unit in `target`.
-    bool surfaceLocalCoordinates(
-        wlr_scene* scene, wlr_surface* target, double scale, double lx, double ly, double* sx, double* sy
-    ) {
-      if (target == nullptr) {
-        return false;
-      }
-
-      struct SurfacePosition {
-        wlr_surface* target;
-        int x = 0;
-        int y = 0;
-        wlr_box clip{};
-        bool found = false;
-      } position{target};
-
-      wlr_scene_node_for_each_buffer(
-          &scene->tree.node,
-          [](wlr_scene_buffer* buffer, int x, int y, void* data) {
-            auto* position = static_cast<SurfacePosition*>(data);
-            if (position->found) {
-              return;
-            }
-            wlr_scene_surface* sceneSurface = wlr_scene_surface_try_from_buffer(buffer);
-            if (sceneSurface != nullptr && sceneSurface->surface == position->target) {
-              position->x = x;
-              position->y = y;
-              wlr_scene_surface_get_clip(sceneSurface, &position->clip);
-              position->found = true;
-            }
-          },
-          &position
-      );
-
-      if (!position.found) {
-        return false;
-      }
-      // A clipped surface's buffer starts at the clip origin; add the clip back, as the scene hit test does, so motion
-      // matches the coordinates the surface got on press.
-      *sx = (lx - position.x + position.clip.x) * scale;
-      *sy = (ly - position.y + position.clip.y) * scale;
-      return true;
     }
 
     // The workspace a drag drops `view` into: a scratchpad window's own, wherever the pointer is, else the active
@@ -2513,8 +2470,14 @@ namespace umbriel {
       // would turn compositor-driven window animation into apparent pointer travel and make small clicks look like
       // client drags.
       const double scale = surfaceScale(seat->pointer_state.focused_surface);
-      const double sx = seat->pointer_state.sx + ((m_cursor->x - oldX) * scale);
-      const double sy = seat->pointer_state.sy + ((m_cursor->y - oldY) * scale);
+      double sx = seat->pointer_state.sx + ((m_cursor->x - oldX) * scale);
+      double sy = seat->pointer_state.sy + ((m_cursor->y - oldY) * scale);
+      View* grabbed = View::fromSurface(seat->pointer_state.focused_surface);
+      if (grabbed != nullptr && grabbed->curvatureActive()) {
+        surfaceLocalCoordinates(
+            m_server->scene(), seat->pointer_state.focused_surface, scale, m_cursor->x, m_cursor->y, &sx, &sy
+        );
+      }
       wlr_seat_pointer_notify_motion(seat, timeMsec, sx, sy);
       updateConstraintForSurface(seat->pointer_state.focused_surface);
       return;
@@ -3590,6 +3553,16 @@ namespace umbriel {
     if (view == nullptr) {
       return 0;
     }
+    double pointerX = m_cursor->x, pointerY = m_cursor->y;
+    if (view->curvatureActive()) {
+      int originX = 0, originY = 0;
+      wlr_scene_node_coords(&view->chromeParent()->node, &originX, &originY);
+      pointerX -= originX;
+      pointerY -= originY;
+      fx_curvature_to_source(&view->curvature(), &pointerX, &pointerY);
+      pointerX += originX;
+      pointerY += originY;
+    }
     // Only advertise resize when the pointer is near the edge that would be grabbed.
     constexpr double kHoverSlop = 28.0;
 
@@ -3602,10 +3575,10 @@ namespace umbriel {
       const double top = view->layoutY() + geo.y;
       const double right = left + geo.width;
       const double bottom = top + geo.height;
-      const double distLeft = std::abs(m_cursor->x - left);
-      const double distRight = std::abs(m_cursor->x - right);
-      const double distTop = std::abs(m_cursor->y - top);
-      const double distBottom = std::abs(m_cursor->y - bottom);
+      const double distLeft = std::abs(pointerX - left);
+      const double distRight = std::abs(pointerX - right);
+      const double distTop = std::abs(pointerY - top);
+      const double distBottom = std::abs(pointerY - bottom);
       const double nearestH = std::min(distLeft, distRight);
       const double nearestV = std::min(distTop, distBottom);
       if (std::min(nearestH, nearestV) > kHoverSlop) {
@@ -3629,8 +3602,7 @@ namespace umbriel {
         return 0;
       }
     }
-    uint32_t edges =
-        workspace->layout().sanitizeResizeEdges(view, resizeEdgesForPoint(reachable, m_cursor->x, m_cursor->y));
+    uint32_t edges = workspace->layout().sanitizeResizeEdges(view, resizeEdgesForPoint(reachable, pointerX, pointerY));
     // Advertise an edge that extends past the output from the reachable
     // output boundary, since the pointer cannot approach the real edge.
     const double left = reachable.x;
@@ -3638,13 +3610,13 @@ namespace umbriel {
     const double top = reachable.y;
     const double bottom = reachable.y + reachable.height;
     if ((edges & (WLR_EDGE_LEFT | WLR_EDGE_RIGHT)) != 0) {
-      const double dist = (edges & WLR_EDGE_LEFT) != 0 ? std::abs(m_cursor->x - left) : std::abs(m_cursor->x - right);
+      const double dist = (edges & WLR_EDGE_LEFT) != 0 ? std::abs(pointerX - left) : std::abs(pointerX - right);
       if (dist > kHoverSlop) {
         edges &= ~(WLR_EDGE_LEFT | WLR_EDGE_RIGHT);
       }
     }
     if ((edges & (WLR_EDGE_TOP | WLR_EDGE_BOTTOM)) != 0) {
-      const double dist = (edges & WLR_EDGE_TOP) != 0 ? std::abs(m_cursor->y - top) : std::abs(m_cursor->y - bottom);
+      const double dist = (edges & WLR_EDGE_TOP) != 0 ? std::abs(pointerY - top) : std::abs(pointerY - bottom);
       if (dist > kHoverSlop) {
         edges &= ~(WLR_EDGE_TOP | WLR_EDGE_BOTTOM);
       }
@@ -3793,13 +3765,26 @@ namespace umbriel {
       updateDropTarget();
       return;
     }
+    View* curvedView = View::fromSurface(seat->pointer_state.focused_surface);
+    if (isPassthrough() && curvedView != nullptr && curvedView->curvatureAnimating()) {
+      double sx = 0, sy = 0;
+      wlr_surface* focused = seat->pointer_state.focused_surface;
+      if (seat->pointer_state.button_count != 0
+          && surfaceLocalCoordinates(
+              m_server->scene(), focused, surfaceScale(focused), m_cursor->x, m_cursor->y, &sx, &sy
+          )) {
+        wlr_seat_pointer_notify_motion(seat, monotonicMsec(), sx, sy);
+        wlr_seat_pointer_notify_frame(seat);
+        return;
+      }
+    }
     if (!isPassthrough() || seat->pointer_state.button_count != 0) {
       return;
     }
     // Content still in motion would flicker hover state on every frame. The next press resolves it regardless.
     if (!m_server->sessionLocked()
         && ((m_server->overview() != nullptr && m_server->overview()->active())
-            || m_server->animationsActiveFor(output)
+            || (m_server->animationsActiveFor(output) && (curvedView == nullptr || !curvedView->curvatureAnimating()))
             || (m_server->gestures() != nullptr && m_server->gestures()->movingContent()))) {
       return;
     }

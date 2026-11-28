@@ -17,9 +17,9 @@ struct wlr_scene_tree;
 struct fx_effect_shader;
 
 // Composition slots. Descendants compose before ancestors; on one node the
-// slots compose in ascending order. Slots 0..2 are persistent effects and
-// never count as running animations.
-#define FX_ANIMATION_SLOTS 13
+// slots compose in ascending order. Slots 0..2 and curvature are persistent
+// effects and never count as running animations.
+#define FX_ANIMATION_SLOTS 14
 #define FX_ANIMATION_DEPTH 24
 #define FX_SLOT_WINDOW 0
 #define FX_SLOT_OVERLAY 1
@@ -34,8 +34,11 @@ struct fx_effect_shader;
 #define FX_SLOT_LAYERS 10
 #define FX_SLOT_WORKSPACES 11
 #define FX_SLOT_OVERVIEW 12
+#define FX_SLOT_CURVATURE 13
 
-static inline bool fx_slot_persistent(unsigned slot) { return slot <= FX_SLOT_BORDER_EFFECT; }
+static inline bool fx_slot_persistent(unsigned slot) {
+  return slot <= FX_SLOT_BORDER_EFFECT || slot == FX_SLOT_CURVATURE;
+}
 static inline bool fx_slot_in_place(unsigned slot) { return slot <= FX_SLOT_OVERLAY; }
 static inline bool fx_slot_expands(unsigned slot) { return slot == FX_SLOT_BORDER_EFFECT || slot == FX_SLOT_DRAG; }
 

@@ -218,7 +218,15 @@ namespace umbriel {
 
     const registry::Fields<Effects>& effectsFields() {
       using registry::KeyDescription;
+      static const registry::Fields<CurvatureSettings> curvature{
+          registry::boolean("enabled", &CurvatureSettings::enabled),
+          registry::boolean("fullscreen", &CurvatureSettings::fullscreen),
+          registry::real("horizontal", 0.0, 0.35, &CurvatureSettings::horizontal),
+          registry::real("vertical", 0.0, 0.35, &CurvatureSettings::vertical),
+          registry::integer("duration_ms", 0, 2000, &CurvatureSettings::durationMs),
+      };
       static const registry::Fields<Effects> fields{
+          registry::table("curvature", &Effects::curvature, curvature),
           registry::integer("max_fps", 0, 240, &Effects::maxFps),
           registry::boolean("in_capture", &Effects::inCapture),
           registry::boolean("border_unfocused", &Effects::borderUnfocused),

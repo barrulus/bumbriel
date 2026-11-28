@@ -16,7 +16,7 @@ extern "C" {
 namespace umbriel {
   namespace {
     // Event loops here and in change.cpp end at Overview; the slot table must agree.
-    static_assert(static_cast<unsigned>(AnimationEvent::Overview) + 1 == FX_ANIMATION_SLOTS);
+    static_assert(static_cast<unsigned>(AnimationEvent::Overview) + 1 == FX_SLOT_CURVATURE);
     static_assert(static_cast<unsigned>(AnimationEvent::Window) == FX_SLOT_WINDOW);
     static_assert(static_cast<unsigned>(AnimationEvent::BorderEffect) == FX_SLOT_BORDER_EFFECT);
     static_assert(static_cast<unsigned>(AnimationEvent::Drag) == FX_SLOT_DRAG);
@@ -38,6 +38,17 @@ namespace umbriel {
     // earlier. The CPU converts the control net to power coefficients once per
     // update; Horner evaluation keeps the per-fragment inverse lookup cheap.
     // Uniform indices are constants for GLSL ES 1.00.
+    constexpr const char* kCurvature = R"(
+uniform vec2 umbriel_curvature;
+uniform vec4 umbriel_curve_box;
+vec4 animation(vec2 uv) {
+  vec2 p = (uv - umbriel_curve_box.xy) / umbriel_curve_box.zw * 2.0 - 1.0;
+  vec2 q = p * (vec2(1.0) + umbriel_curvature * p.yx * p.yx);
+  vec2 source = umbriel_curve_box.xy + (q + 1.0) * 0.5 * umbriel_curve_box.zw;
+  return umbriel_sample(source);
+}
+)";
+
     constexpr const char* kDeformation = R"(uniform vec2 umbriel_deformation[16];
 vec2 physics_row(float t, vec2 a, vec2 b, vec2 c, vec2 d) {
   return a + t * (b + t * (c + t * d));
@@ -125,6 +136,8 @@ vec4 animation(vec2 uv) {
   void EffectRegistry::clear() {
     m_programs.clear();
     m_builtinFade.reset();
+    m_curvature.reset();
+    m_curvatureCompiled = false;
     dropDeformation();
     m_persistentReferenced = false;
     m_inPlaceReferenced = false;
@@ -236,10 +249,22 @@ vec4 animation(vec2 uv) {
       // Programs belong to one GL context. A new renderer starts from nothing.
       m_programs.clear();
       m_builtinFade.reset();
+      m_curvature.reset();
+      m_curvatureCompiled = false;
       dropDeformation();
       m_renderer = renderer;
     }
     const Config& settings = config();
+    if (!m_curvatureCompiled) {
+      m_curvatureCompiled = true;
+      m_curvature = {
+          fx_effect_shader_create(m_renderer, FX_EFFECT_ANIMATION, kCurvature, "window.curvature"),
+          fx_effect_shader_unref
+      };
+      if (!m_curvature) {
+        kLog.error("the curvature program failed to compile; windows remain flat");
+      }
+    }
     std::vector<std::string> names;
     referencedNames(names);
     std::erase_if(m_programs, [&](const auto& item) { return std::ranges::find(names, item.first) == names.end(); });

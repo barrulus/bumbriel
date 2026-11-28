@@ -127,6 +127,7 @@ namespace umbriel {
       wlr_xwayland_surface_set_fullscreen(m_xsurface, fullscreen);
     }
     syncSsdFrame();
+    updateCurvature(resolvedRules());
   }
 
   void View::setMaximizedState(bool maximized) {

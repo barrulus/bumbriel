@@ -1,4 +1,7 @@
 #pragma once
+extern "C" {
+#include <umbrielfx/render/curvature.h>
+}
 #include "config/config.h"
 #include "core/animation.h"
 #include "scene/node.h"
@@ -493,6 +496,17 @@ namespace umbriel {
     enum class TilePlacement : uint8_t { Layout, Detached };
     void setFloating(bool floating, bool focus = true, TilePlacement placement = TilePlacement::Layout);
     void toggleFloating(bool focus = true);
+    void toggleCurvature();
+    void resetCurvature();
+    bool curvatureEnabled() const { return m_curvatureEnabled; }
+    bool curvatureAnimating() const { return m_curvatureHorizontal.animating() || m_curvatureVertical.animating(); }
+    bool curvatureActive() const { return m_curvature.horizontal != 0 || m_curvature.vertical != 0; }
+    const fx_curvature& curvature() const { return m_curvature; }
+    void updateCurvature(const ResolvedWindowRule& rule);
+    void syncCurvature(wlr_scene_tree* target, bool ownTrees);
+    void registerFlatPopup(class Popup* popup);
+    void unregisterFlatPopup(class Popup* popup);
+
     void floatForStackingLayout();
     void adoptStackingLayoutFloat();
     void togglePinned();
@@ -1024,6 +1038,14 @@ namespace umbriel {
     bool m_minimized = false;
     uint64_t m_minimizeSerial = 0;
     ViewEffects m_effects;
+    fx_curvature m_curvature{};
+    bool m_curvatureEnabled = false;
+    AnimatedValue m_curvatureHorizontal{0.0};
+    AnimatedValue m_curvatureVertical{0.0};
+    std::optional<bool> m_curvatureOverride;
+    std::optional<bool> m_curvatureFullscreenOverride;
+    std::vector<class Popup*> m_flatPopups;
+
     ViewPresentation m_presentation;
     DragPhysics m_dragPhysics;
     double m_dragPhysicsMsec = 0; // animation clock at the sheet's last tick

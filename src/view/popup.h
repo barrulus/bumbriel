@@ -10,10 +10,13 @@ struct wlr_scene_tree;
 
 namespace umbriel {
 
+  class View;
   class Popup {
   public:
     explicit Popup(wlr_xdg_popup* popup, wlr_scene_tree* parentTree = nullptr, wlr_scene_tree* captureTree = nullptr);
     ~Popup();
+    void syncCurvature();
+    void detachView() { m_view = nullptr; }
 
     Popup(const Popup&) = delete;
     Popup& operator=(const Popup&) = delete;
@@ -34,6 +37,12 @@ namespace umbriel {
     void handleDestroy();
 
     wlr_xdg_popup* m_popup = nullptr;
+    View* m_view = nullptr;
+    wlr_scene_tree* m_flatTree = nullptr;
+    wl_listener m_flatDestroy{};
+    wl_listener m_ackConfigure{};
+    double m_anchorX = 0, m_anchorY = 0;
+    double m_pendingAnchorX = 0, m_pendingAnchorY = 0;
     SurfaceBlur m_blur;
     std::list<wlr_xdg_popup_configure> m_repositions;
 

@@ -466,6 +466,8 @@ namespace {
     case A::WindowMinimize:
     case A::WindowRestoreMinimized:
     case A::ToggleFloating:
+    case A::WindowToggleCurvature:
+    case A::WindowResetCurvature:
     case A::ToggleMaximize:
     case A::ToggleMaximizeToEdges:
     case A::ToggleFullscreen:

@@ -451,6 +451,18 @@ namespace umbriel {
       if (rule.borderUnfocused) {
         resolved.borderUnfocused = rule.borderUnfocused;
       }
+      if (rule.curved) {
+        resolved.curved = rule.curved;
+      }
+      if (rule.curvatureFullscreen) {
+        resolved.curvatureFullscreen = rule.curvatureFullscreen;
+      }
+      if (rule.curvatureHorizontal) {
+        resolved.curvatureHorizontal = rule.curvatureHorizontal;
+      }
+      if (rule.curvatureVertical) {
+        resolved.curvatureVertical = rule.curvatureVertical;
+      }
       if (rule.windowEffect) {
         resolved.windowEffect = rule.windowEffect;
       }

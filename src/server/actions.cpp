@@ -1316,6 +1316,21 @@ namespace umbriel {
       return true;
     }
 
+    template <bool Reset> bool actionCurvature(Server& server, const Keybind& bind, std::string* error) {
+      const auto target = placementTarget(server, windowIdArg(bind), FocusSource::Seat);
+      if (!target.has_value()) {
+        return reject(error, target.error());
+      }
+      if (View* view = *target) {
+        if constexpr (Reset) {
+          view->resetCurvature();
+        } else {
+          view->toggleCurvature();
+        }
+      }
+      return true;
+    }
+
     bool actionTogglePinned(Server& server, const Keybind& /*bind*/, std::string* /*error*/) {
       View* view = placementTarget(server, {}, FocusSource::Seat).value_or(nullptr);
       if (view == nullptr) {
@@ -2258,6 +2273,8 @@ namespace umbriel {
         &actionToggleMaximizeToEdges,
         &actionToggleFullscreen,
         &actionToggleFloating,
+        &actionCurvature<false>,
+        &actionCurvature<true>,
         &actionTogglePinned,
         &actionFocusCycle<1>,
         &actionWorkspace,

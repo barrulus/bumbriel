@@ -1,0 +1,18 @@
+# Include this file and replace the application match with the app_id reported
+# by `umbriel windows --json`. Curvature is off for other windows.
+[effects.curvature]
+enabled = false
+horizontal = 0.12
+vertical = 0.08
+duration_ms = 180
+fullscreen = false
+
+[[window_rule]]
+match.app_id = "^org\\.gnome\\.SystemMonitor$"
+curved = true
+
+# Optional fullscreen opt-in for this application:
+# curvature_fullscreen = true
+# Optional per-window strength overrides:
+# curvature_horizontal = 0.18
+# curvature_vertical = 0.10
