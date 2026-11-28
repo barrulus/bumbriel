@@ -275,7 +275,6 @@ namespace umbriel {
           boolean("border_effect_unfocused", &W::borderUnfocused),
           optionalEffectField("window_effect", &W::windowEffect),
           boolean("curved", &W::curved),
-          boolean("curvature_fullscreen", &W::curvatureFullscreen),
           real("curvature_horizontal", 0.0, 0.35, &W::curvatureHorizontal),
           real("curvature_vertical", 0.0, 0.35, &W::curvatureVertical),
           registry::table<W>("default_floating_size", self, floatingSize),

@@ -319,7 +319,6 @@ namespace umbriel {
     }
     m_effects.resetSlots();
     m_curvatureOverride.reset();
-    m_curvatureFullscreenOverride.reset();
     m_curvatureHorizontal.snap(0);
     m_curvatureVertical.snap(0);
     m_curvature = {};
@@ -797,7 +796,6 @@ namespace umbriel {
     m_effects.detach();
     m_effects.resetSlots();
     m_curvatureOverride.reset();
-    m_curvatureFullscreenOverride.reset();
     m_curvatureHorizontal.snap(0);
     m_curvatureVertical.snap(0);
     m_curvature = {};

@@ -454,9 +454,6 @@ namespace umbriel {
       if (rule.curved) {
         resolved.curved = rule.curved;
       }
-      if (rule.curvatureFullscreen) {
-        resolved.curvatureFullscreen = rule.curvatureFullscreen;
-      }
       if (rule.curvatureHorizontal) {
         resolved.curvatureHorizontal = rule.curvatureHorizontal;
       }

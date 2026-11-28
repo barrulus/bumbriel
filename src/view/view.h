@@ -1043,7 +1043,6 @@ namespace umbriel {
     AnimatedValue m_curvatureHorizontal{0.0};
     AnimatedValue m_curvatureVertical{0.0};
     std::optional<bool> m_curvatureOverride;
-    std::optional<bool> m_curvatureFullscreenOverride;
     std::vector<class Popup*> m_flatPopups;
 
     ViewPresentation m_presentation;

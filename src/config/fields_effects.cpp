@@ -220,7 +220,6 @@ namespace umbriel {
       using registry::KeyDescription;
       static const registry::Fields<CurvatureSettings> curvature{
           registry::boolean("enabled", &CurvatureSettings::enabled),
-          registry::boolean("fullscreen", &CurvatureSettings::fullscreen),
           registry::real("horizontal", 0.0, 0.35, &CurvatureSettings::horizontal),
           registry::real("vertical", 0.0, 0.35, &CurvatureSettings::vertical),
           registry::integer("duration_ms", 0, 2000, &CurvatureSettings::durationMs),

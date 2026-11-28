@@ -98,7 +98,6 @@ namespace umbriel {
 
   struct CurvatureSettings {
     bool enabled = false;
-    bool fullscreen = false;
     double horizontal = 0.12;
     double vertical = 0.08;
     int durationMs = 180;

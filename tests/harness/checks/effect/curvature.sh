@@ -87,21 +87,43 @@ grim "$IMAGE"
 read -r r g b < <("$UMBRIEL_PIXEL_PROBE" "$IMAGE" pixel "$((x+2))" "$((y+2))")
 (( b > 150 )) || { echo "toggle did not restore rectangular corner: $r $g $b"; exit 1; }
 "$UMBRIEL" msg window-reset-curvature "$id" >/dev/null
-"$UMBRIEL" clock-advance 200
-"$UMBRIEL" settle
+"$UMBRIEL" clock-advance 90
+"$UMBRIEL" windows --json | jq -e --arg id "$id" '.[] | select(.id == $id) | .curvature | .animating and .horizontal > 0'
 "$UMBRIEL" msg window-focus "$id" >/dev/null
+# Fullscreen entry cancels even an in-flight curve animation on the next frame,
+# well before the 180 ms duration. IPC strengths describe the rendered surface.
 "$UMBRIEL" msg window-toggle-fullscreen >/dev/null
+"$UMBRIEL" clock-advance 1
+"$UMBRIEL" windows --json | jq -e --arg id "$id" '.[] | select(.id == $id) | .curvature | (.enabled | not) and .horizontal == 0 and .vertical == 0 and (.animating | not)'
 "$UMBRIEL" clock-advance 1000
 "$UMBRIEL" settle
 "$UMBRIEL" windows --json | jq -e --arg id "$id" '.[] | select(.id == $id) | .curvature | (.enabled | not) and .horizontal == 0'
+# The toggle cannot curve a fullscreen window or change its normal preference.
 "$UMBRIEL" msg window-toggle-curvature "$id" >/dev/null
 "$UMBRIEL" clock-advance 200
 "$UMBRIEL" settle
-"$UMBRIEL" windows --json | jq -e --arg id "$id" '.[] | select(.id == $id) | .curvature | .enabled and .horizontal == 0.25'
+"$UMBRIEL" windows --json | jq -e --arg id "$id" '.[] | select(.id == $id) | .curvature | (.enabled | not) and .horizontal == 0 and .vertical == 0 and (.animating | not)'
+grim "$IMAGE"
+read -r r g b < <("$UMBRIEL_PIXEL_PROBE" "$IMAGE" pixel 2 2)
+(( b > 150 )) || { echo "fullscreen exposed its corner: $r $g $b"; exit 1; }
 "$UMBRIEL" msg window-toggle-fullscreen >/dev/null
 "$UMBRIEL" clock-advance 1000
 "$UMBRIEL" settle
 "$UMBRIEL" windows --json | jq -e --arg id "$id" '.[] | select(.id == $id) | .curvature | .enabled and .horizontal == 0.25'
+# A manually flat normal window must also stay flat after fullscreen toggles.
+"$UMBRIEL" msg window-toggle-curvature "$id" >/dev/null
+"$UMBRIEL" clock-advance 200
+"$UMBRIEL" msg window-toggle-fullscreen >/dev/null
+"$UMBRIEL" clock-advance 1000
+"$UMBRIEL" settle
+"$UMBRIEL" msg window-toggle-curvature "$id" >/dev/null
+"$UMBRIEL" msg window-toggle-fullscreen >/dev/null
+"$UMBRIEL" clock-advance 1000
+"$UMBRIEL" settle
+"$UMBRIEL" windows --json | jq -e --arg id "$id" '.[] | select(.id == $id) | .curvature | (.enabled | not) and .horizontal == 0 and .vertical == 0'
+"$UMBRIEL" msg window-reset-curvature "$id" >/dev/null
+"$UMBRIEL" clock-advance 200
+"$UMBRIEL" settle
 # Clicking a discarded corner must focus the red window below, not the curved one.
 "$UMBRIEL_POINTER_CLIENT" 1280 720 move "$((x+2))" "$((y+2))" click 272
 "$UMBRIEL" windows --json | jq -e '.[] | select(.title == "curvature-background") | .active'
@@ -122,7 +144,7 @@ PYCODE
 "$UMBRIEL" clock-advance 250
 "$UMBRIEL" settle
 "$UMBRIEL" windows --json | jq -e --arg id "$id" --argjson before "$w" '.[] | select(.id == $id) | .w > $before + 20'
-echo 'curved pixels, pointer coordinates, click-through, resize, animation, reset and fullscreen overrides verified'
+echo 'curved pixels, pointer coordinates, click-through, resize, animation, reset and flat fullscreen verified'
 
 
 # A menu stays rectangular, but its top-left anchor follows the curved parent.

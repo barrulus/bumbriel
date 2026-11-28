@@ -532,7 +532,6 @@ namespace umbriel {
     std::optional<bool> borderUnfocused;
     std::optional<std::string> windowEffect;
     std::optional<bool> curved;
-    std::optional<bool> curvatureFullscreen;
     std::optional<double> curvatureHorizontal;
     std::optional<double> curvatureVertical;
 
@@ -603,7 +602,6 @@ namespace umbriel {
           && borderUnfocused == other.borderUnfocused
           && windowEffect == other.windowEffect
           && curved == other.curved
-          && curvatureFullscreen == other.curvatureFullscreen
           && curvatureHorizontal == other.curvatureHorizontal
           && curvatureVertical == other.curvatureVertical;
     }
@@ -659,7 +657,6 @@ namespace umbriel {
     std::optional<bool> borderUnfocused;
     std::optional<std::string> windowEffect;
     std::optional<bool> curved;
-    std::optional<bool> curvatureFullscreen;
     std::optional<double> curvatureHorizontal;
     std::optional<double> curvatureVertical;
     bool operator==(const ResolvedWindowRule&) const = default;

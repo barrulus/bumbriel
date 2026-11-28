@@ -511,6 +511,5 @@ action = "overview-open"
 # horizontal = 0.12
 # vertical = 0.08
 # duration_ms = 180
-# fullscreen = false
-# A window rule can set curved = true, curvature_horizontal, curvature_vertical,
-# and curvature_fullscreen. Toggle with `umbriel msg window-toggle-curvature`.
+# A window rule can set curved = true, curvature_horizontal and curvature_vertical.
+# Fullscreen is always flat. Toggle with `umbriel msg window-toggle-curvature`.

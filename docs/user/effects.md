@@ -258,7 +258,6 @@ enabled = false
 horizontal = 0.12
 vertical = 0.08
 duration_ms = 180
-fullscreen = false
 
 [[window_rule]]
 match.app_id = "^my-app$"
@@ -267,7 +266,7 @@ curved = true
 
 These are the defaults. Horizontal and vertical strengths range from `0.0` to `0.35`; zero on both axes is flat. `duration_ms` ranges from 0 to 2000, with zero switching immediately. Disabling animations also switches immediately.
 
-Rules can independently override `curved`, `curvature_horizontal`, `curvature_vertical`, and `curvature_fullscreen`. The last matching rule setting each field wins. `curvature_fullscreen = true` permits an enabled curve in fullscreen; it does not enable curvature on an otherwise flat window.
+Rules can independently override `curved`, `curvature_horizontal`, and `curvature_vertical`. The last matching rule setting each field wins. Fullscreen windows are always flat, so they cover the complete output. Entering fullscreen immediately removes curvature; leaving fullscreen restores the normal window's curvature with the configured animation.
 
 ```sh
 umbriel msg window-toggle-curvature
@@ -275,7 +274,7 @@ umbriel msg window-toggle-curvature <window-id>
 umbriel msg window-reset-curvature <window-id>
 ```
 
-Toggle overrides the rule for that window. Normal and fullscreen modes have separate overrides: toggling in fullscreen permits or disables curvature there without changing the normal mode. Reset clears both overrides and restores the rules. Runtime overrides are not written to configuration.
+Toggle overrides the rule for that window and does nothing while it is fullscreen. Reset clears the override and restores the rules. Runtime overrides are not written to configuration.
 
 XDG menus and tooltips stay flat and move with their transformed anchor. Nested menus remain attached to their flat parent menu. The application continues to receive ordinary surface coordinates. `windows --json` exposes `curvature` with its enabled state, current horizontal/vertical strengths and animation state.
 

@@ -10,12 +10,11 @@ extern "C" {
 
 namespace umbriel {
   void View::toggleCurvature() {
-    const bool enabled = !curvatureEnabled();
+    // Fullscreen must cover the output; keep the normal window's preference.
     if (scheduledFullscreen()) {
-      m_curvatureFullscreenOverride = enabled;
-    } else {
-      m_curvatureOverride = enabled;
+      return;
     }
+    m_curvatureOverride = !curvatureEnabled();
     updateCurvature(resolvedRules());
     scheduleFrame();
     m_server->scheduleIpcWindowsEvent();
@@ -23,7 +22,6 @@ namespace umbriel {
 
   void View::resetCurvature() {
     m_curvatureOverride.reset();
-    m_curvatureFullscreenOverride.reset();
     updateCurvature(resolvedRules());
     scheduleFrame();
     m_server->scheduleIpcWindowsEvent();
@@ -32,14 +30,13 @@ namespace umbriel {
   void View::updateCurvature(const ResolvedWindowRule& rule) {
     const auto& settings = config().effects.curvature;
     const bool configured = m_curvatureOverride.value_or(rule.curved.value_or(settings.enabled));
-    m_curvatureEnabled = scheduledFullscreen()
-        ? m_curvatureFullscreenOverride.value_or(configured && rule.curvatureFullscreen.value_or(settings.fullscreen))
-        : configured;
+    m_curvatureEnabled = !scheduledFullscreen() && configured;
     const bool enabled = m_curvatureEnabled && effectRegistry().curvatureShader() != nullptr;
     const double now = static_cast<double>(m_server->animationClockMsec());
     const auto update = [&](AnimatedValue& value, double strength) {
       const double target = enabled ? strength : 0.0;
-      const bool animate = m_mapped && config().animation.enabled && settings.durationMs > 0;
+      // Flatten immediately on fullscreen entry, even during a curve transition.
+      const bool animate = !scheduledFullscreen() && m_mapped && config().animation.enabled && settings.durationMs > 0;
       if (value.target() == target && (animate || !value.animating())) {
         return;
       }
