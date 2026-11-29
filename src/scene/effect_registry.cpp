@@ -19,6 +19,7 @@ namespace umbriel {
     static_assert(static_cast<unsigned>(AnimationEvent::Overview) + 1 == FX_SLOT_CURVATURE);
     static_assert(static_cast<unsigned>(AnimationEvent::Window) == FX_SLOT_WINDOW);
     static_assert(static_cast<unsigned>(AnimationEvent::BorderEffect) == FX_SLOT_BORDER_EFFECT);
+    static_assert(static_cast<unsigned>(AnimationEvent::WindowsResize) == FX_SLOT_WINDOWS_RESIZE);
     static_assert(static_cast<unsigned>(AnimationEvent::Drag) == FX_SLOT_DRAG);
     static_assert(static_cast<unsigned>(AnimationEvent::WindowsIn) == FX_SLOT_WINDOWS_IN);
     static_assert(static_cast<unsigned>(AnimationEvent::WindowsOut) == FX_SLOT_WINDOWS_OUT);
@@ -30,6 +31,12 @@ namespace umbriel {
     constexpr const char* kBuiltinFade = R"(vec4 animation(vec2 uv) {
     float alpha = umbriel_direction < 0.0 ? 1.0 - umbriel_clamped_progress : umbriel_clamped_progress;
     return umbriel_sample(uv) * alpha;
+})";
+
+    // Crossfades the frozen pre-resize frame into the resized live frame. Alpha is blended in one pass so
+    // translucent windows and analytic shadows stay artifact-free.
+    constexpr const char* kResizeCrossfade = R"(vec4 animation(vec2 uv) {
+    return mix(umbriel_sample_previous(uv), umbriel_sample(uv), umbriel_clamped_progress);
 })";
 
     // The drag slot's built-in program. uv spans the drawn rectangle (node plus
@@ -138,6 +145,7 @@ vec4 animation(vec2 uv) {
     m_builtinFade.reset();
     m_curvature.reset();
     m_curvatureCompiled = false;
+    m_resizeCrossfade.reset();
     dropDeformation();
     m_persistentReferenced = false;
     m_inPlaceReferenced = false;
@@ -251,6 +259,7 @@ vec4 animation(vec2 uv) {
       m_builtinFade.reset();
       m_curvature.reset();
       m_curvatureCompiled = false;
+      m_resizeCrossfade.reset();
       dropDeformation();
       m_renderer = renderer;
     }
@@ -292,6 +301,18 @@ vec4 animation(vec2 uv) {
       fx_effect_shader_set_shape_preserving(m_builtinFade.get(), true);
     } else if (!fadeNeeded) {
       m_builtinFade.reset();
+    }
+    const bool resizeNeeded = settings.animation.enabled && settings.animation.windowsResize.enabled;
+    if (resizeNeeded && m_resizeCrossfade == nullptr) {
+      m_resizeCrossfade = {
+          fx_effect_shader_create(m_renderer, FX_EFFECT_ANIMATION, kResizeCrossfade, "animation.windows_resize"),
+          fx_effect_shader_unref
+      };
+      if (m_resizeCrossfade != nullptr) {
+        fx_effect_shader_set_shape_preserving(m_resizeCrossfade.get(), true);
+      }
+    } else if (!resizeNeeded) {
+      m_resizeCrossfade.reset();
     }
     if (!settings.animation.enabled || !settings.animation.windowsDrag.physics) {
       dropDeformation();
@@ -424,6 +445,11 @@ vec4 animation(vec2 uv) {
   fx_effect_shader* EffectRegistry::deformationShader() const {
     const Config::Animation& settings = config().animation;
     return settings.enabled && settings.windowsDrag.physics ? m_deformation.get() : nullptr;
+  }
+
+  fx_effect_shader* EffectRegistry::resizeCrossfadeShader() const {
+    const Config::Animation& settings = config().animation;
+    return settings.enabled && settings.windowsResize.enabled ? m_resizeCrossfade.get() : nullptr;
   }
 
   const EffectPreset* EffectRegistry::animationPreset(AnimationEvent event) const {
