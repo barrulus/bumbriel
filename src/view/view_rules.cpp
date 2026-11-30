@@ -769,6 +769,7 @@ namespace umbriel {
     };
     resolve(EffectKind::Border, config().effects.border, rule.borderEffect);
     resolve(EffectKind::Window, config().effects.window, rule.windowEffect);
+    m_effects.setFrame(rule.frameEffect.value_or(config().effects.frame));
     m_effects.syncNames(config().effects);
     updateCurvature(rule);
     const bool paddingChanged = m_decoration.setBorderPadding(m_effects.borderPadding());

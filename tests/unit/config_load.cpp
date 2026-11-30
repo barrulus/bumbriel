@@ -4283,9 +4283,9 @@ UMBRIEL_TEST(effectPresetsNeedAKindAndKeepTheirNameWithoutAShader) {
   );
   CHECK(store.reload().success);
   CHECK(umbriel::findEffectPreset(store.config().effects, "nokind") == nullptr);
-  CHECK(
-      containsDiagnostic(store, "ignoring effects.preset.nokind (kind must be animation|border|window|screen|cursor)")
-  );
+  CHECK(containsDiagnostic(
+      store, "ignoring effects.preset.nokind (kind must be animation|border|frame|window|screen|cursor)"
+  ));
   const umbriel::EffectPreset* missing = umbriel::findEffectPreset(store.config().effects, "missing");
   CHECK(missing != nullptr && missing->inert());
   CHECK(containsDiagnostic(store, "cannot read shader file"));
@@ -4295,6 +4295,7 @@ UMBRIEL_TEST(effectPresetsNeedAKindAndKeepTheirNameWithoutAShader) {
 
 UMBRIEL_TEST(effectSelectorsLoadAtEveryLevel) {
   const TempConfigTree tree;
+  tree.write("f.glsl", "vec4 frame(vec2 uv) { return vec4(1.0); }");
   tree.write("a.glsl", "vec4 border(vec2 uv) { return umbriel_sample(uv); }");
   tree.write("w.glsl", "vec4 window(vec2 uv) { return umbriel_sample(uv); }");
   tree.write("s.glsl", "vec4 screen(vec2 uv) { return umbriel_sample(uv); }");
@@ -4302,13 +4303,15 @@ UMBRIEL_TEST(effectSelectorsLoadAtEveryLevel) {
   tree.write("o.glsl", "vec4 animation(vec2 uv) { return umbriel_sample(uv); }");
   tree.write(
       "config.toml",
-      "[effects]\nborder = \"ring\"\nwindow = \"lines\"\nscreen = \"vig\"\ncursor = \"glow\"\n"
+      "[effects]\nframe = \"casing\"\nborder = \"ring\"\nwindow = \"lines\"\nscreen = \"vig\"\ncursor = \"glow\"\n"
+      "[effects.preset.casing]\nkind = \"frame\"\nshader = \"f.glsl\"\nanimated = false\nspeed = 2.0\n"
       "[effects.preset.ring]\nkind = \"border\"\nshader = \"a.glsl\"\noverlay = \"lines\"\n"
       "[effects.preset.lines]\nkind = \"window\"\nshader = \"w.glsl\"\n"
       "[effects.preset.vig]\nkind = \"screen\"\nshader = \"s.glsl\"\n"
       "[effects.preset.glow]\nkind = \"cursor\"\nshader = \"c.glsl\"\n"
       "[effects.preset.open]\nkind = \"animation\"\nshader = \"o.glsl\"\n"
-      "[[window_rule]]\nmatch.app_id = \"^foot$\"\nborder_effect = \"off\"\nwindow_effect = \"lines\"\n"
+      "[[window_rule]]\nmatch.app_id = \"^foot$\"\nframe_effect = \"off\"\nborder_effect = \"off\"\nwindow_effect = "
+      "\"lines\"\n"
       "[output.\"HEADLESS-1\"]\nscreen_effect = \"off\"\n"
       "[animation.windows_in]\neffect = \"open\"\n"
       "[animation.windows_drag]\nphysics = true\nstiffness = 48.0\ndamping = 4.5\ncoupling = 120.0\n"
@@ -4318,6 +4321,8 @@ UMBRIEL_TEST(effectSelectorsLoadAtEveryLevel) {
   store.setRootPath(tree.path("config.toml"), true);
   CHECK(store.reload().success);
   const auto& config = store.config();
+  CHECK_EQ(config.effects.frame, std::string("casing"));
+  CHECK(config.windowRules[0].frameEffect == "off");
   CHECK_EQ(config.effects.border, std::string("ring"));
   CHECK_EQ(config.effects.window, std::string("lines"));
   CHECK_EQ(config.effects.screen, std::string("vig"));
@@ -4672,7 +4677,8 @@ UMBRIEL_TEST(bundledEffectPresetsDefineWithoutSelecting) {
   const TempConfigTree tree;
   std::string includes = "[include]\nfiles = [\n";
   for (const char* effect :
-       {"animation/reveal", "animation/squash", "border/pulse", "window/scanlines", "screen/vignette", "cursor/glow"}) {
+       {"animation/reveal", "animation/squash", "border/pulse", "frame/crt", "window/scanlines", "screen/vignette",
+        "cursor/glow"}) {
     includes += std::format("  \"{}/examples/effects/{}/effect.toml\",\n", UMBRIEL_SOURCE_ROOT, effect);
   }
   includes += "]\n";
@@ -4683,7 +4689,7 @@ UMBRIEL_TEST(bundledEffectPresetsDefineWithoutSelecting) {
   CHECK(!containsDiagnostic(store, "unknown key"));
   CHECK(!containsDiagnostic(store, "cannot read shader"));
   const auto& effects = store.config().effects;
-  CHECK_EQ(effects.presets.size(), size_t{6});
+  CHECK_EQ(effects.presets.size(), size_t{7});
   CHECK(effects.border.empty() && effects.window.empty() && effects.screen.empty() && effects.cursor.empty());
   const umbriel::EffectPreset* pulse = umbriel::findEffectPreset(effects, "pulse");
   CHECK(pulse != nullptr && pulse->kind == umbriel::EffectKind::Border && pulse->light.has_value());

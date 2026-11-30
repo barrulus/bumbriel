@@ -985,6 +985,13 @@ namespace umbriel {
       };
       Output* output = cardOutput != nullptr ? cardOutput : currentOutput();
       m_effects.apply({
+          .frame = &target->node,
+          .curvature = effectRegistry().curvatureShader() != nullptr
+              ? std::array<
+                    float,
+                    2>{static_cast<float>(m_curvatureHorizontal.current()), static_cast<float>(m_curvatureVertical.current())}
+              : std::array<float, 2>{},
+          .opacity = effectiveOpacity(),
           .surface = surface,
           .border = border,
           .captureSurface = captureSurface,

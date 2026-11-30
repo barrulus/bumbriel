@@ -271,6 +271,7 @@ namespace umbriel {
           integer("outer_border_width", 0, 100, &W::outerBorderWidth),
           integer("corner_radius", 0, 100, &W::cornerRadius),
           boolean("shadow", &W::shadow),
+          optionalEffectField("frame_effect", &W::frameEffect),
           optionalEffectField("border_effect", &W::borderEffect),
           boolean("border_effect_unfocused", &W::borderUnfocused),
           optionalEffectField("window_effect", &W::windowEffect),
@@ -353,6 +354,9 @@ namespace umbriel {
         return false;
       }
       const size_t index = loaded.windowRules.size();
+      recordRuleEffect(context, keys, "frame_effect", EffectKind::Frame, [&loaded, index] {
+        loaded.windowRules[index].frameEffect.reset();
+      });
       recordRuleEffect(context, keys, "border_effect", EffectKind::Border, [&loaded, index] {
         loaded.windowRules[index].borderEffect.reset();
       });

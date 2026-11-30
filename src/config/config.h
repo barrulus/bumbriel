@@ -528,6 +528,7 @@ namespace umbriel {
     std::optional<int> cornerRadius;
     std::optional<bool> shadow;
     // Override [effects] border and window for windows this rule matches; "off" disables the default.
+    std::optional<std::string> frameEffect;
     std::optional<std::string> borderEffect;
     std::optional<bool> borderUnfocused;
     std::optional<std::string> windowEffect;
@@ -598,6 +599,7 @@ namespace umbriel {
           && outerBorderWidth == other.outerBorderWidth
           && cornerRadius == other.cornerRadius
           && shadow == other.shadow
+          && frameEffect == other.frameEffect
           && borderEffect == other.borderEffect
           && borderUnfocused == other.borderUnfocused
           && windowEffect == other.windowEffect
@@ -653,6 +655,7 @@ namespace umbriel {
     std::optional<int> outerBorderWidth;
     std::optional<int> cornerRadius;
     std::optional<bool> shadow;
+    std::optional<std::string> frameEffect;
     std::optional<std::string> borderEffect;
     std::optional<bool> borderUnfocused;
     std::optional<std::string> windowEffect;
@@ -1033,6 +1036,8 @@ namespace umbriel {
           return {&layers.effect, layers.enabled};
         case AnimationEvent::Window:
         case AnimationEvent::Overlay:
+        case AnimationEvent::Curvature:
+        case AnimationEvent::Frame:
         case AnimationEvent::BorderEffect:
         case AnimationEvent::WindowsResize:
         case AnimationEvent::Drag:

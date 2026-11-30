@@ -25,6 +25,7 @@ namespace umbriel {
   void ViewEffects::resetSlots() {
     m_borderSlot = {};
     m_windowSlot = {};
+    m_frame.clear();
     m_border.clear();
     m_window.clear();
     m_overlay = false;
@@ -96,7 +97,80 @@ namespace umbriel {
           }
       );
     }
+    applyFrame(input);
     applyWindowSlots(input, preset, seconds, advancing);
+  }
+
+  void ViewEffects::applyFrame(const ApplyInput& input) {
+    if (input.frame == nullptr) {
+      return;
+    }
+    EffectRegistry& registry = effectRegistry();
+    const void* owner = input.border != nullptr ? &input.border->addons : nullptr;
+    const bool enabled = input.gate.decorated && !input.gate.fullscreen && !m_frame.empty();
+    auto* shader = enabled ? registry.preset(m_frame, EffectKind::Frame) : nullptr;
+    const auto* preset = shader != nullptr ? registry.presetConfig(m_frame) : nullptr;
+    wlr_scene_border* border = nullptr;
+    if (input.border != nullptr && input.border->type == WLR_SCENE_NODE_BORDER) {
+      border = wlr_scene_border_from_node(input.border);
+    } else if (input.border != nullptr && input.border->type == WLR_SCENE_NODE_TREE) {
+      wlr_scene_node* child;
+      wl_list_for_each(child, &wlr_scene_tree_from_node(input.border)->children, link) {
+        if (child->enabled && child->type == WLR_SCENE_NODE_BORDER) {
+          border = wlr_scene_border_from_node(child);
+          break;
+        }
+      }
+    }
+    wlr_box bounds{};
+    if (preset == nullptr || border == nullptr || !wlr_scene_node_effect_bounds(input.frame, &bounds)) {
+      wlr_scene_node_set_animation(input.frame, FX_SLOT_FRAME, nullptr, nullptr);
+      untrack(owner);
+      return;
+    }
+    int tx = 0, ty = 0, bx = 0, by = 0;
+    wlr_scene_node_coords(input.frame, &tx, &ty);
+    wlr_scene_node_coords(&border->node, &bx, &by);
+    const int expand = wlr_scene_node_animation_expand(input.frame);
+    const auto width = static_cast<float>(bounds.width + 2 * expand);
+    const auto height = static_cast<float>(bounds.height + 2 * expand);
+    wlr_box hole = border->clipped_region.area;
+    hole.x += bx - tx - bounds.x + expand;
+    hole.y += by - ty - bounds.y + expand;
+    const int thickness = border->inner_width + border->outer_width;
+    fx_animation_parameters parameters{};
+    parameters.scale = input.scale;
+    const auto vec4 = [&](const char* name, std::array<float, 4> values) {
+      auto* uniform = fx_parameters_add_uniform(&parameters, name, FX_UNIFORM_VEC4, 1);
+      std::ranges::copy(values, uniform->floats);
+    };
+    vec4("umbriel_curve_box", {expand / width, expand / height, bounds.width / width, bounds.height / height});
+    vec4("umbriel_frame_inner", {hole.x / width, hole.y / height, hole.width / width, hole.height / height});
+    vec4(
+        "umbriel_frame_outer",
+        {(hole.x - thickness) / width, (hole.y - thickness) / height, (hole.width + 2 * thickness) / width,
+         (hole.height + 2 * thickness) / height}
+    );
+    vec4(
+        "umbriel_frame_data",
+        {border->outer_corners.top_left / input.scale, border->clipped_region.corners.top_left / input.scale,
+         input.opacity, input.gate.focused ? 1.0F : 0.0F}
+    );
+    auto* curve = fx_parameters_add_uniform(&parameters, "umbriel_curvature", FX_UNIFORM_VEC2, 1);
+    std::ranges::copy(input.curvature, curve->floats);
+    const bool advancing = preset->animated && preset->speed > 0.0F;
+    registry.fillTimeUniforms(parameters, advancing ? input.seconds * preset->speed : 0.0F, *preset, shader);
+    wlr_scene_node_set_animation(input.frame, FX_SLOT_FRAME, shader, &parameters);
+    track(owner);
+    registry.updateInstance(
+        owner,
+        {
+            .output = input.output,
+            .visible = wlr_scene_node_visible_in_box(input.frame, &input.outputBox),
+            .readsTime = fx_effect_shader_reads(shader, "umbriel_time"),
+            .advancing = advancing && input.clockAdvancing,
+        }
+    );
   }
 
   void ViewEffects::applyWindowSlots(
@@ -174,6 +248,9 @@ namespace umbriel {
     untrack(surface);
     if (surface != nullptr) {
       untrack(&surface->addons);
+    }
+    if (border != nullptr) {
+      untrack(&border->addons);
     }
     untrack(border);
   }

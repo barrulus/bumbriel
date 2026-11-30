@@ -445,6 +445,9 @@ namespace umbriel {
       if (rule.shadow) {
         resolved.shadow = rule.shadow;
       }
+      if (rule.frameEffect) {
+        resolved.frameEffect = rule.frameEffect;
+      }
       if (rule.borderEffect) {
         resolved.borderEffect = rule.borderEffect;
       }

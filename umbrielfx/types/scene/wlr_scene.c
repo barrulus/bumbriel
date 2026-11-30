@@ -1988,8 +1988,7 @@ void wlr_scene_node_copy_animations_for_snapshot(struct wlr_scene_node* destinat
   for (unsigned slot = 0; slot < FX_ANIMATION_SLOTS; slot++) {
     if (animation->shaders[slot] != NULL) {
       // Outer lifecycle slots (closing and above) become the opening slot; every other slot keeps its index.
-      const unsigned destination_slot =
-          slot >= FX_SLOT_WINDOWS_OUT && slot != FX_SLOT_CURVATURE ? FX_SLOT_WINDOWS_IN : slot;
+      const unsigned destination_slot = slot >= FX_SLOT_WINDOWS_OUT ? FX_SLOT_WINDOWS_IN : slot;
       struct fx_animation_parameters frozen = animation->parameters[slot];
       frozen.light.enabled = false;
       wlr_scene_node_set_animation(destination, destination_slot, animation->shaders[slot], &frozen);
@@ -3515,6 +3514,51 @@ scene_node_at_iterator(struct wlr_scene_node* node, int lx, int ly, const pixman
   return true;
 }
 
+// A casing owns its geometric band even when its material is translucent.
+// Return the tree, never a client buffer: a click can focus the window without
+// sending a synthetic pointer event into the glass.
+static bool scene_frame_contains(struct wlr_scene_node* node, double x, double y) {
+  struct scene_animation* animation = scene_animation_get(node);
+  if (animation == NULL || animation->shaders[FX_SLOT_FRAME] == NULL) {
+    return false;
+  }
+  const struct fx_animation_parameters* parameters = &animation->parameters[FX_SLOT_FRAME];
+  const struct fx_uniform *outer = NULL, *inner = NULL, *material = NULL;
+  for (unsigned i = 0; i < parameters->uniform_count; ++i) {
+    const struct fx_uniform* uniform = &parameters->uniforms[i];
+    if (strcmp(uniform->name, "umbriel_frame_outer") == 0) {
+      outer = uniform;
+    }
+    if (strcmp(uniform->name, "umbriel_frame_inner") == 0) {
+      inner = uniform;
+    }
+    if (strcmp(uniform->name, "umbriel_frame_data") == 0) {
+      material = uniform;
+    }
+  }
+  struct wlr_box bounds;
+  if (outer == NULL || inner == NULL || material == NULL || !wlr_scene_node_effect_bounds(node, &bounds)) {
+    return false;
+  }
+  const int expand = animation_expand(animation);
+  const double width = bounds.width + 2 * expand, height = bounds.height + 2 * expand;
+  double sx = x, sy = y;
+  scene_input_to_source(node, &sx, &sy);
+  const struct fx_uniform* boxes[] = {outer, inner};
+  const double xs[] = {x, sx}, ys[] = {y, sy};
+  bool inside[2];
+  const float scale = parameters->scale > 0 ? parameters->scale : 1;
+  for (unsigned i = 0; i < 2; ++i) {
+    const float* box = boxes[i]->floats;
+    const double hw = box[2] * width / 2, hh = box[3] * height / 2;
+    const double radius = fmin(material->floats[i] * scale, fmin(hw, hh));
+    const double qx = fabs(xs[i] - (bounds.x - expand + box[0] * width + hw)) - hw + radius;
+    const double qy = fabs(ys[i] - (bounds.y - expand + box[1] * height + hh)) - hh + radius;
+    inside[i] = hypot(fmax(qx, 0), fmax(qy, 0)) + fmin(fmax(qx, qy), 0) <= radius;
+  }
+  return inside[0] && !inside[1];
+}
+
 // Descend in stacking order, mapping the point before testing child bounds.
 // A rejected curved corner continues to the sibling behind it.
 static bool scene_input_at(struct wlr_scene_node* node, double x, double y, struct node_at_data* data) {
@@ -3523,6 +3567,12 @@ static bool scene_input_at(struct wlr_scene_node* node, double x, double y, stru
   }
   x -= node->x;
   y -= node->y;
+  if (scene_frame_contains(node, x, y) && scene_input_inside_clip(node, x, y)) {
+    data->node = node;
+    data->rx = x;
+    data->ry = y;
+    return true;
+  }
   scene_input_to_source(node, &x, &y);
   if (!scene_input_inside_clip(node, x, y)) {
     return false;

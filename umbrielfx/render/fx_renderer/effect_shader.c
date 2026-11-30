@@ -104,6 +104,52 @@ static const char kBorderSuffix[] =
     "  gl_FragColor = c * smoothstep(-0.5, 0.5, umbriel_border_distance(v_texcoord) * umbriel_scale);\n"
     "}\n";
 
+// Frame material is clipped between compositor-provided contours.
+static const char kFrameSection[] =
+    "uniform vec4 umbriel_frame_outer;\n"
+    "uniform vec4 umbriel_frame_inner;\n"
+    "uniform vec4 umbriel_curve_box;\n"
+    "uniform vec2 umbriel_curvature;\n"
+    "// outer radius, inner radius, opacity, focus\n"
+    "uniform vec4 umbriel_frame_data;\n"
+    "#define umbriel_frame_focused umbriel_frame_data.w\n"
+    "vec2 umbriel_frame_canvas() { return umbriel_size; }\n"
+    "float umbriel_frame_rect(vec2 uv, vec4 box, float radius) {\n"
+    "  vec2 size = box.zw * umbriel_frame_canvas();\n"
+    "  float r = min(radius, min(size.x, size.y) * 0.5);\n"
+    "  vec2 q = abs((uv - box.xy) * umbriel_frame_canvas() - size * 0.5) - size * 0.5 + r;\n"
+    "  return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;\n"
+    "}\n"
+    "vec2 umbriel_frame_source(vec2 uv) {\n"
+    "  vec2 p = (uv - umbriel_curve_box.xy) / umbriel_curve_box.zw * 2.0 - 1.0;\n"
+    "  vec2 q = p * (vec2(1.0) + umbriel_curvature * p.yx * p.yx);\n"
+    "  return umbriel_curve_box.xy + (q + 1.0) * 0.5 * umbriel_curve_box.zw;\n"
+    "}\n"
+    "float umbriel_frame_outer_distance(vec2 uv) {\n"
+    "  return umbriel_frame_rect(uv, umbriel_frame_outer, umbriel_frame_data.x);\n"
+    "}\n"
+    "float umbriel_frame_inner_field(vec2 uv) {\n"
+    "  return umbriel_frame_rect(umbriel_frame_source(uv), umbriel_frame_inner, umbriel_frame_data.y);\n"
+    "}\n"
+    "// First-order distance correction in logical pixels, including the warp's\n"
+    "// anisotropic scale. The zero contour is exact; distance away from it is approximate.\n"
+    "float umbriel_frame_inner_distance(vec2 uv) {\n"
+    "  vec2 stepUV = 0.5 / umbriel_frame_canvas();\n"
+    "  vec2 gradient = vec2(\n"
+    "    umbriel_frame_inner_field(uv + vec2(stepUV.x, 0.0)) - umbriel_frame_inner_field(uv - vec2(stepUV.x, 0.0)),\n"
+    "    umbriel_frame_inner_field(uv + vec2(0.0, stepUV.y)) - umbriel_frame_inner_field(uv - vec2(0.0, stepUV.y)));\n"
+    "  return umbriel_frame_inner_field(uv) / max(length(gradient), 0.0001);\n"
+    "}\n";
+
+static const char kFrameSuffix[] =
+    "\n"
+    "void main() {\n"
+    "  float outer = 1.0 - smoothstep(-0.5, 0.5, umbriel_frame_outer_distance(v_texcoord) * umbriel_scale);\n"
+    "  float inner = smoothstep(-0.5, 0.5, umbriel_frame_inner_distance(v_texcoord) * umbriel_scale);\n"
+    "  vec4 casing = frame(v_texcoord) * (outer * inner * umbriel_frame_data.z);\n"
+    "  gl_FragColor = casing + umbriel_sample(v_texcoord) * (1.0 - outer * inner);\n"
+    "}\n";
+
 // In-place kinds write back through the rounded mask of the drawn rectangle:
 // outside the corner arcs the original pixel is restored. The edge is one
 // buffer pixel soft, so straight edges keep every buffer pixel whole.
@@ -134,6 +180,8 @@ static const char* kind_name(enum fx_effect_kind kind) {
   switch (kind) {
   case FX_EFFECT_ANIMATION:
     return "animation";
+  case FX_EFFECT_FRAME:
+    return "frame";
   case FX_EFFECT_BORDER:
     return "border";
   case FX_EFFECT_WINDOW:
@@ -153,6 +201,10 @@ static void kind_sections(enum fx_effect_kind kind, const char** section, const 
   case FX_EFFECT_ANIMATION:
     *section = kAnimationSection;
     *suffix = kAnimationSuffix;
+    return;
+  case FX_EFFECT_FRAME:
+    *section = kFrameSection;
+    *suffix = kFrameSuffix;
     return;
   case FX_EFFECT_BORDER:
     *section = kBorderSection;

@@ -73,7 +73,7 @@ namespace umbriel {
         if (!kind) {
           warnAt(
               kindNode != nullptr ? kindNode->source() : declaration.source,
-              "ignoring {} (kind must be animation|border|window|screen|cursor)", path
+              "ignoring {} (kind must be animation|border|frame|window|screen|cursor)", path
           );
           keys.freeform();
           continue;
@@ -94,6 +94,12 @@ namespace umbriel {
         // The preset moves into the vector; register the overlay reference by index after the push.
         std::optional<std::pair<std::string, toml::source_region>> overlay;
         switch (*kind) {
+        case EffectKind::Frame: {
+          double speed = preset.speed;
+          keys.real("speed", 0.0, 10.0, speed).boolean("animated", preset.animated);
+          preset.speed = static_cast<float>(speed);
+          break;
+        }
         case EffectKind::Border: {
           double speed = preset.speed;
           keys.integer("padding", 0, 1024, preset.padding)
@@ -157,7 +163,7 @@ namespace umbriel {
         const auto kind = kindNode != nullptr && kindNode->is_string()
             ? parseEffectKind(kindNode->value<std::string>().value_or(""))
             : std::nullopt;
-        if (!kind || *kind == EffectKind::Animation) {
+        if (!kind || *kind == EffectKind::Animation || *kind == EffectKind::Frame) {
           warnAt(
               kindNode != nullptr ? kindNode->source() : declaration.source,
               "ignoring {} (kind must be border|window|screen|cursor)", path
@@ -229,6 +235,7 @@ namespace umbriel {
           registry::integer("max_fps", 0, 240, &Effects::maxFps),
           registry::boolean("in_capture", &Effects::inCapture),
           registry::boolean("border_unfocused", &Effects::borderUnfocused),
+          effectField("frame", &Effects::frame, EffectKind::Frame),
           effectField("border", &Effects::border, EffectKind::Border),
           effectField("window", &Effects::window, EffectKind::Window),
           effectField("screen", &Effects::screen, EffectKind::Screen),
@@ -242,7 +249,8 @@ namespace umbriel {
                   description.path = key;
                   keys.push_back(std::move(description));
                 };
-                add("kind", KeyDescription("enum").withValues({"animation", "border", "window", "screen", "cursor"}));
+                add("kind",
+                    KeyDescription("enum").withValues({"animation", "border", "frame", "window", "screen", "cursor"}));
                 add("shader", KeyDescription("string").withFormat("path"));
                 add("palette", KeyDescription("bool"));
                 add("padding", KeyDescription("int").withRange(0, 1024));

@@ -3,6 +3,7 @@
 #include "config/effects.h"
 #include "scene/effect_selection.h"
 
+#include <array>
 #include <string>
 #include <vector>
 
@@ -33,13 +34,18 @@ namespace umbriel {
   public:
     void syncNames(const Effects& effects);
     void resetSlots();
+    void setFrame(std::string name) { m_frame = name == kEffectOff ? "" : std::move(name); }
     EffectSlot& slot(EffectKind kind) { return kind == EffectKind::Border ? m_borderSlot : m_windowSlot; }
     const EffectSlot& slot(EffectKind kind) const { return kind == EffectKind::Border ? m_borderSlot : m_windowSlot; }
+    const std::string& frameName() const { return m_frame; }
     const std::string& borderName() const { return m_border; }
     const std::string& windowName() const { return m_window; }
     // Preset padding, 0 when no border preset with a compiled program is selected.
     int borderPadding() const;
     struct ApplyInput {
+      wlr_scene_node* frame = nullptr;
+      std::array<float, 2> curvature{};
+      float opacity = 1.0F;
       wlr_scene_node* surface = nullptr;
       wlr_scene_node* border = nullptr;
       wlr_scene_node* captureSurface = nullptr; // the isolated capture scene's surface tree node
@@ -50,8 +56,8 @@ namespace umbriel {
       const void* output = nullptr; // the output driving this instance's frames
       wlr_box outputBox{};          // that output's layout box: an instance is visible only inside it
     };
-    // True when a border or window preset is selected for this view: the caller reads the clock only then.
-    bool configured() const { return !m_border.empty() || !m_window.empty(); }
+    // True when a frame, border or window preset is selected for this view: the caller reads the clock only then.
+    bool configured() const { return !m_frame.empty() || !m_border.empty() || !m_window.empty(); }
     // True when apply() reads `surface`: a window preset or a border preset with an overlay is selected, or a node of
     // this view is in the ledger.
     bool needsSurface() const { return !m_window.empty() || m_overlay || !m_owners.empty(); }
@@ -68,6 +74,8 @@ namespace umbriel {
     applyWindowSlots(const ApplyInput& input, const EffectPreset* border, float borderSeconds, bool borderAdvancing);
     EffectSlot m_borderSlot;
     EffectSlot m_windowSlot;
+    void applyFrame(const ApplyInput& input);
+    std::string m_frame;
     std::string m_border;
     std::string m_window;
     bool m_overlay = false;            // the border preset names an overlay

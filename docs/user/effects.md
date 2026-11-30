@@ -73,6 +73,38 @@ border_effect_unfocused = true
 
 A window rule's `border_effect_unfocused` accepts `true` or `false` and overrides `[effects].border_unfocused`. Omission inherits the global setting; the last matching rule that sets it wins. It controls whether the selected effect can draw without focus, including on overview cards. Use `border_effect` to select a different preset and `match.is_focused` to select it by focus state. Decoration, urgency, and fullscreen restrictions still apply.
 
+## Window frames
+
+A frame paints a casing between the curved content silhouette and the original decorated window outline. It stays visible on focused and unfocused decorated windows, including urgent windows, independently of `border_unfocused`. Fullscreen hides it. Without curvature, it paints the ordinary border band. The configured border widths set its minimum thickness; curvature adds space at the corners. Frames stay within the window's original bounds and do not occupy layout gaps.
+
+Include `frame/crt/effect.toml` from the bundled effects directory, then select it:
+
+```toml
+[effects]
+frame = "crt"
+
+[effects.curvature]
+enabled = true
+
+[[window_rule]]
+match.app_id = "^mpv$"
+frame_effect = "off"
+```
+
+`frame_effect` can select another frame preset or disable it with `"off"`. The last matching rule wins, so `match.is_focused` can choose different materials for focused and unfocused windows. Frame selectors accept presets, not pools. A frame follows window movement, fades, opacity, stacking, shadows, and overview cards. Its geometric band accepts clicks to focus the window without forwarding those clicks to the client. Frame decorations appear in output captures, like borders.
+
+To write your own, declare a preset with `kind = "frame"` and a shader containing `vec4 frame(vec2 uv)`. Return premultiplied RGBA for the material. Umbriel clips that result to the casing and composites it with the curved window; the shader cannot paint over the client interior or beyond the outer outline through its return value.
+
+The shader has the shared time, palette, audio and sampling helpers, plus:
+
+- `umbriel_frame_inner_distance(uv)`: signed logical-pixel distance to the curved content edge, positive in the casing. The boundary is exact; distance uses a first-order gradient correction for the curvature warp, suitable for bevels near the edge.
+- `umbriel_frame_outer_distance(uv)`: signed logical-pixel distance to the original rounded outer outline, negative inside it.
+- `umbriel_frame_focused`: `1.0` when focused, otherwise `0.0`.
+- `umbriel_frame_inner` and `umbriel_frame_outer`: normalized source-content and outer boxes as `vec4(x, y, width, height)`, relative to the effect canvas.
+- `umbriel_curve_box` and `umbriel_curvature`: the same domain and strengths used by the compositor's curvature pass.
+
+Frame presets accept `palette`, `animated`, and `speed` with the same meanings as border presets. For a static material use `animated = false`. The bundled CRT preset demonstrates an inset glass lip, bevel, and focus tint.
+
 ## Settings
 
 `[effects]`:
@@ -80,6 +112,7 @@ A window rule's `border_effect_unfocused` accepts `true` or `false` and override
 | Key                | Default | Description                                                                                                                                                                                               |
 | ------------------ | ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `border`           | `""`    | Border preset or pool for the focused window, and for eligible unfocused windows allowed by `border_unfocused` or a window rule's `border_effect_unfocused`.                                              |
+| `frame`            | `""`    | Frame preset for every decorated, non-fullscreen window, regardless of focus.                                                                                                                             |
 | `window`           | `""`    | Window preset or pool applied to every window.                                                                                                                                                            |
 | `screen`           | `""`    | Screen preset or pool applied to every output.                                                                                                                                                            |
 | `screen_cast`      | `""`    | Screen preset or pool that replaces `screen` on an output while a client captures that output whole, as a portal screen share does. Other outputs keep theirs. It reaches viewers only with `in_capture`. |
@@ -104,19 +137,19 @@ The session lock detaches screen and cursor effects and never shades the lock su
 
 Presets and pools share a namespace. Names must be non-empty, cannot be `off`, and cannot contain `/`, which separates an action selector from its target. A colliding pool is rejected while the preset remains valid, with diagnostics pointing to both declarations.
 
-| Key               | Kinds  | Default  | Description                                                                                                          |
-| ----------------- | ------ | -------- | -------------------------------------------------------------------------------------------------------------------- |
-| `kind`            | all    | required | `animation`, `border`, `window`, `screen`, or `cursor`.                                                              |
-| `shader`          | all    | none     | Path to the GLSL source, at most 256 KiB. Without it the preset is inert.                                            |
-| `palette`         | all    | `false`  | Supply `[colors]` accent and status colors to the program.                                                           |
-| `padding`         | border | `0`      | Transparent space around the ring the effect may paint, 0 to 1024.                                                   |
-| `speed`           | border | `1.0`    | Multiplier on `umbriel_time`, 0 to 10. `0` holds `umbriel_time` at zero.                                             |
-| `animated`        | border | `true`   | `false` freezes `umbriel_time` at zero.                                                                              |
-| `overlay`         | border | `""`     | A window preset drawn on the window while the border effect applies.                                                 |
-| `light.spread`    | border | `80`     | How far light from the ring spills, 1 to 256 logical pixels. Defining `[effects.preset.<name>.light]` enables light. |
-| `light.intensity` | border | `1.0`    | Light gain, 0 to 4.                                                                                                  |
-| `light.threshold` | border | `0.5`    | Brightness a ring pixel needs before it emits, 0 to 1.                                                               |
-| `radius`          | cursor | `0`      | Padding around the pointer (or retained motion path), 0 to 4096; `0` covers the output.                              |
+| Key               | Kinds         | Default  | Description                                                                                                          |
+| ----------------- | ------------- | -------- | -------------------------------------------------------------------------------------------------------------------- |
+| `kind`            | all           | required | `animation`, `border`, `frame`, `window`, `screen`, or `cursor`.                                                     |
+| `shader`          | all           | none     | Path to the GLSL source, at most 256 KiB. Without it the preset is inert.                                            |
+| `palette`         | all           | `false`  | Supply `[colors]` accent and status colors to the program.                                                           |
+| `padding`         | border        | `0`      | Transparent space around the ring the effect may paint, 0 to 1024.                                                   |
+| `speed`           | border, frame | `1.0`    | Multiplier on `umbriel_time`, 0 to 10. `0` holds `umbriel_time` at zero.                                             |
+| `animated`        | border, frame | `true`   | `false` freezes `umbriel_time` at zero.                                                                              |
+| `overlay`         | border        | `""`     | A window preset drawn on the window while the border effect applies.                                                 |
+| `light.spread`    | border        | `80`     | How far light from the ring spills, 1 to 256 logical pixels. Defining `[effects.preset.<name>.light]` enables light. |
+| `light.intensity` | border        | `1.0`    | Light gain, 0 to 4.                                                                                                  |
+| `light.threshold` | border        | `0.5`    | Brightness a ring pixel needs before it emits, 0 to 1.                                                               |
+| `radius`          | cursor        | `0`      | Padding around the pointer (or retained motion path), 0 to 4096; `0` covers the output.                              |
 
 Border light is built from the ring in buffer pixels, so the same preset's brightness differs across output scales. The light itself stacks below panels and pinned windows, above a window being dragged.
 

@@ -16,7 +16,9 @@ extern "C" {
 namespace umbriel {
   namespace {
     // Event loops here and in change.cpp end at Overview; the slot table must agree.
-    static_assert(static_cast<unsigned>(AnimationEvent::Overview) + 1 == FX_SLOT_CURVATURE);
+    static_assert(static_cast<unsigned>(AnimationEvent::Overview) + 1 == FX_ANIMATION_SLOTS);
+    static_assert(static_cast<unsigned>(AnimationEvent::Curvature) == FX_SLOT_CURVATURE);
+    static_assert(static_cast<unsigned>(AnimationEvent::Frame) == FX_SLOT_FRAME);
     static_assert(static_cast<unsigned>(AnimationEvent::Window) == FX_SLOT_WINDOW);
     static_assert(static_cast<unsigned>(AnimationEvent::BorderEffect) == FX_SLOT_BORDER_EFFECT);
     static_assert(static_cast<unsigned>(AnimationEvent::WindowsResize) == FX_SLOT_WINDOWS_RESIZE);
@@ -93,6 +95,8 @@ vec4 animation(vec2 uv) {
       switch (kind) {
       case EffectKind::Animation:
         return FX_EFFECT_ANIMATION;
+      case EffectKind::Frame:
+        return FX_EFFECT_FRAME;
       case EffectKind::Border:
         return FX_EFFECT_BORDER;
       case EffectKind::Window:
@@ -187,12 +191,14 @@ vec4 animation(vec2 uv) {
         names.emplace_back(name);
       }
     };
+    add(settings.effects.frame);
     add(settings.effects.border);
     add(settings.effects.window);
     add(settings.effects.screen);
     add(settings.effects.screenCast);
     add(settings.effects.cursor);
     for (const WindowRule& rule : settings.windowRules) {
+      add(rule.frameEffect.value_or(""));
       add(rule.borderEffect.value_or(""));
       add(rule.windowEffect.value_or(""));
     }

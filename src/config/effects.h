@@ -14,7 +14,7 @@ namespace umbriel {
 
   class Section;
 
-  enum class EffectKind : std::uint8_t { Animation, Border, Window, Screen, Cursor };
+  enum class EffectKind : std::uint8_t { Animation, Border, Frame, Window, Screen, Cursor };
   enum class EffectSelectionPolicy : std::uint8_t { UnusedFirst, RoundRobin, Random };
   enum class EffectReferenceConstraint : std::uint8_t { PresetOnly, PresetOrPool, PoolRequired };
 
@@ -26,6 +26,8 @@ namespace umbriel {
     Window,
     Overlay,
     BorderEffect,
+    Curvature,
+    Frame,
     Border,
     DimUnfocused,
     WindowsMove,
@@ -111,6 +113,7 @@ namespace umbriel {
     std::vector<EffectPreset> presets;
     std::vector<EffectPool> pools;
     std::string border; // "" = off
+    std::string frame;  // persistent casing, independent of border focus
     std::string window;
     std::string screen;
     // Replaces `screen` on an output while a client captures it whole. "" = none.
