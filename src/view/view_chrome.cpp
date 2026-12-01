@@ -180,7 +180,7 @@ namespace umbriel {
     }
 
     const auto& animation = config().animation;
-    const auto& dim = animation.dimUnfocused;
+    const auto& dim = dimUnfocusedAnimation();
     if (focusChanged || !m_focusDimInitialized) {
       m_focusDimInitialized = true;
       const double target = focused || !m_mapped || !animation.enabled || !dim.enabled ? 1.0 : 1.0 - dim.dim;
@@ -213,7 +213,7 @@ namespace umbriel {
     const auto& animation = config().animation;
     const Config::Colors::Border& colors = m_decoration.borderColors();
     const auto& targetBase = m_borderFocusedState ? colors.focused : colors.unfocused;
-    const auto& border = animation.border;
+    const auto& border = borderAnimation();
     const bool borderAnimates = m_mapped && animation.enabled && border.enabled && borderInset() > 0;
     const auto update = [&](AnimatedColor& value, const auto& target, bool focusEvent) {
       if (borderAnimates && (focusChanged || value.animating())) {
