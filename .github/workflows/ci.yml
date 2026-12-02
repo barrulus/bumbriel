@@ -50,6 +50,12 @@ jobs:
           path: ~/.cache/ccache
           key: ccache-${{ runner.arch }}-${{ github.job }}-${{ hashFiles('flake.lock') }}-${{ github.sha }}
           restore-keys: ccache-${{ runner.arch }}-${{ github.job }}-${{ hashFiles('flake.lock') }}-
+      - name: Allow software-renderer buffer allocation
+        # Only the ephemeral hosted runner is changed; tests still run unprivileged.
+        run: |
+          test -c /dev/udmabuf || sudo modprobe udmabuf
+          sudo chown "$(id -u):$(id -g)" /dev/udmabuf
+          test -r /dev/udmabuf && test -w /dev/udmabuf
       - name: Build, unit tests, and headless regressions
         run: nix develop --command bash tools/ci/check.sh
       - name: Summarize results and collect diagnostics

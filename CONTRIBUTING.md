@@ -17,7 +17,7 @@ Run CI commands through `nix develop`; `flake.lock` pins the dependencies and th
 
 `Extended checks` runs weekly and on demand: the full debug harness, the ASan regression set, full clang-tidy, and the ARM64 release package. These checks do not gate ordinary PRs. The primary supported CI environment is the locked Nix environment; rolling Arch and Alpine package feeds are no longer merge gates.
 
-Hosted CI requests software rendering. DRM-dependent renderer tests retain their capability checks and report skips when suitable hardware is absent; a green hosted run does not establish GPU/HDR coverage. Run `just gpu-test` and the renderer tests on suitable hardware when changing those paths. Allocation or rendering failures on an available device remain failures, not automatic skips.
+Hosted CI selects the locked Mesa driver and software rendering. The ephemeral hosted runner grants its test user access to `/dev/udmabuf`, which wlroots needs for software-rendered buffer allocation; the tests themselves run unprivileged. DRM-dependent renderer tests retain their capability checks and report skips when suitable hardware is absent; a green hosted run does not establish GPU/HDR coverage. Run `just gpu-test` and the renderer tests on suitable hardware when changing those paths. Allocation or rendering failures on an available device remain failures, not automatic skips.
 
 The release workflow validates `v<VERSION>` tags and creates release notes; it does not publish binaries. CI needs no Noctalia organization app, project, or Cachix publishing credentials.
 
