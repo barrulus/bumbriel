@@ -341,6 +341,7 @@ if build_tests
   foreach case_name : [
     'scratch-pool-eviction',
     'persistent-cache-eviction',
+    'persistent-full-cache-eviction',
   ]
     test('perf-budget-' + case_name, umbrielfx_perf_budget_test, args: case_name, suite: 'umbrielfx')
   endforeach

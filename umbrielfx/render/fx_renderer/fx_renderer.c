@@ -618,6 +618,8 @@ struct wlr_renderer* fx_renderer_create_egl(struct wlr_egl* egl) {
   if (renderer == NULL) {
     return NULL;
   }
+  const char* cache_full_blur = getenv("UMBRIEL_EXPERIMENT_FULL_BLUR_CACHE");
+  renderer->cache_full_blur = cache_full_blur != NULL && strcmp(cache_full_blur, "1") == 0;
   wlr_renderer_init(&renderer->wlr_renderer, &renderer_impl, WLR_BUFFER_CAP_DMABUF);
   renderer->wlr_renderer.color_encodings = 0;
   renderer->wlr_renderer.features.input_color_transform = true;

@@ -3332,10 +3332,17 @@ void fx_render_pass_add_blur(struct fx_gles_render_pass* pass, struct fx_render_
       && (!has_strength || offscreen_buffer_matches(pass, fbos->optimized_no_blur_buffer, out_w, out_h));
   struct fx_framebuffer* buffer = NULL;
   bool buffer_leased = false;
-  const bool fuse = blur_composite_is_copy(pass, tex_options);
+  const bool cached_full = renderer->cache_full_blur
+      && use_optimized
+      && !has_strength
+      && !renderer->split_blur_composite_for_test
+      && fbos->optimized_full_blur_valid
+      && offscreen_buffer_matches(pass, fbos->optimized_full_blur_buffer, out_w, out_h);
+  const bool fuse = !cached_full && blur_composite_is_copy(pass, tex_options);
   struct blur_data final_upsample = {0};
   TRACY_ZONE_TEXT_f("Use Optimized Blur: %d", fx_options->use_optimized_blur);
   TRACY_ZONE_TEXT_f("Fused Composite: %d", fuse);
+  TRACY_ZONE_TEXT_f("Full Blur Cache Used: %d", cached_full);
   if (!use_optimized || has_strength) {
     // Render the blur into its own buffer
     struct fx_render_blur_pass_options blur_options = *fx_options;
@@ -3356,7 +3363,9 @@ void fx_render_pass_add_blur(struct fx_gles_render_pass* pass, struct fx_render_
     }
   } else {
     final_upsample = effective_blur;
-    if (fuse) {
+    if (cached_full) {
+      buffer = fbos->optimized_full_blur_buffer;
+    } else if (fuse) {
       buffer = fbos->optimized_blur_buffer;
     } else {
       const struct wlr_box full_bounds = {0, 0, out_w, out_h};
@@ -3542,6 +3551,8 @@ bool fx_render_pass_add_optimized_blur(
   pixman_region32_t clip;
   pixman_region32_init_rect(&clip, dst_box.x, dst_box.y, dst_box.width, dst_box.height);
 
+  pass->fx_offscreen_buffers->optimized_full_blur_valid = false;
+
   // Render the half-resolution blur into optimized_blur_buffer so consumers
   // fuse the final upsample without storing a full-resolution copy.
   struct fx_offscreen_buffers* fbos = pass->fx_offscreen_buffers;
@@ -3593,6 +3604,26 @@ bool fx_render_pass_add_optimized_blur(
 
     if (!pass->skip_optimized_no_blur) {
       rendered = fx_render_pass_read_to_buffer(pass, &expanded_clip, no_blur_buffer, backdrop) && rendered;
+    }
+    if (rendered && renderer->cache_full_blur) {
+      TRACY_SCOPE_BOTH(renderer, "full blur cache rebuild");
+      const struct wlr_box full_bounds = {.width = pass->buffer->buffer->width, .height = pass->buffer->buffer->height};
+      struct fx_framebuffer* full = ensure_offscreen_buffer_size(
+          pass, &fbos->optimized_full_blur_buffer, false, full_bounds.width, full_bounds.height
+      );
+      if (full != NULL) {
+        struct fx_render_blur_pass_options upsample = *fx_options;
+        upsample.current_buffer = blur_buffer;
+        upsample.blur_data = &effective_blur;
+        upsample.tex_options.base.transform = WL_OUTPUT_TRANSFORM_NORMAL;
+        upsample.tex_options.base.filter_mode = WLR_SCALE_FILTER_BILINEAR;
+        upsample.tex_options.base.clip = &expanded_clip;
+        render_blur_segments(
+            pass, &upsample, &renderer->shaders.blur2, &renderer->shaders.blur2_with_effects, 2, 1, &full_bounds, full
+        );
+        fx_framebuffer_bind(pass->buffer);
+        fbos->optimized_full_blur_valid = true;
+      }
     }
     pixman_region32_fini(&expanded_clip);
     fx_scratch_release(fbos, fx_buffer);

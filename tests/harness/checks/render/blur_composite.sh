@@ -81,6 +81,9 @@ default_floating = true
 default_floating_size_px = { width = 300, height = 200 }
 default_position = { x = 50, y = 50, anchor = "top_left" }
 EOF
+if [[ ${BLUR_COMPOSITE_OPTIMIZED:-0} == 1 ]]; then
+  sed -i 's/^optimized = false$/optimized = true/' "$UMBRIEL_CONFIG"
+fi
 "$UMBRIEL" msg config-reload > /dev/null
 
 # A full-screen wallpaper with the layer client's 200x200 green square over its top-left corner.
@@ -118,7 +121,9 @@ spawn blur-masked 0x40102030 300 200
 # Halfway through the fade, the clear window's blur shows the square's edge as a gradient at half strength.
 grim "$FUSED"
 read -r _ green _ < <("$UMBRIEL_PIXEL_PROBE" "$FUSED" pixel 202 150)
-if ((green < 125 || green > 150)); then
+# This absolute pixel assertion describes the live backdrop. The optimized
+# variant samples only background layers; its oracle is the reference draw below.
+if [[ ${BLUR_COMPOSITE_OPTIMIZED:-0} != 1 ]] && ((green < 125 || green > 150)); then
   echo "half-faded blur did not blend the square's edge: green=$green"
   exit 1
 fi

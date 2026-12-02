@@ -61,6 +61,8 @@ struct fx_offscreen_buffers {
 
   // Contains the blurred background for tiled windows
   struct fx_framebuffer* optimized_blur_buffer;
+  struct fx_framebuffer* optimized_full_blur_buffer;
+  bool optimized_full_blur_valid;
   // Full-resolution source dimensions that produced optimized_blur_buffer
   int optimized_blur_source_width;
   int optimized_blur_source_height;

@@ -96,6 +96,14 @@ static bool test_persistent_cache_eviction(struct fixture* fixture) {
   ok &= check(rendered, "active optimized blur frame rendered");
   ok &= check(s1.live_cache_bytes > 0, "persistent cache populated after optimized blur frame");
 
+  struct fx_offscreen_buffers* caches = fx_offscreen_buffers_lookup(fixture->output);
+  if (fx_get_renderer(fixture->renderer)->cache_full_blur) {
+    ok &= check(
+        caches != NULL && caches->optimized_full_blur_valid && caches->optimized_full_blur_buffer != NULL,
+        "completed full blur cache populated"
+    );
+  }
+
   // Disable optimized blur + blur and render 2 idle frames.
   wlr_scene_node_set_enabled(&blur->node, false);
   wlr_scene_node_set_enabled(&opt_blur->node, false);
@@ -112,6 +120,10 @@ static bool test_persistent_cache_eviction(struct fixture* fixture) {
 
   struct fx_renderer_stats s_idle = fx_renderer_get_stats_for_test(fixture->renderer);
   ok &= check(s_idle.live_cache_bytes == 0, "persistent cache evicted after 2 idle frames");
+  ok &= check(
+      caches != NULL && !caches->optimized_full_blur_valid && caches->optimized_full_blur_buffer == NULL,
+      "completed full blur cache invalidated and released"
+  );
 
   wlr_scene_output_destroy(scene_output);
   wlr_scene_node_destroy(&scene->tree.node);
@@ -134,6 +146,9 @@ int main(int argc, char** argv) {
   bool ok = false;
   if (strcmp(argv[1], "scratch-pool-eviction") == 0) {
     ok = test_scratch_pool_eviction(&fixture);
+  } else if (strcmp(argv[1], "persistent-full-cache-eviction") == 0) {
+    fx_get_renderer(fixture.renderer)->cache_full_blur = true;
+    ok = test_persistent_cache_eviction(&fixture);
   } else if (strcmp(argv[1], "persistent-cache-eviction") == 0) {
     ok = test_persistent_cache_eviction(&fixture);
   } else {

@@ -202,6 +202,8 @@ bool fx_offscreen_buffers_age_optimized_blur(
     fbos->optimized_blur_idle_frames++;
     if (fbos->optimized_blur_idle_frames >= max_idle_frames) {
       drop_framebuffer(&fbos->optimized_blur_buffer);
+      drop_framebuffer(&fbos->optimized_full_blur_buffer);
+      fbos->optimized_full_blur_valid = false;
       drop_framebuffer(&fbos->optimized_no_blur_buffer);
       fbos->optimized_blur_valid = false;
       fbos->optimized_blur_source_width = 0;
@@ -220,6 +222,8 @@ static void clear_effect_buffers(struct fx_offscreen_buffers* fbos) {
   drop_framebuffer(&fbos->sdr_composition_buffer);
   fx_scratch_clear(fbos);
   drop_framebuffer(&fbos->optimized_blur_buffer);
+  drop_framebuffer(&fbos->optimized_full_blur_buffer);
+  fbos->optimized_full_blur_valid = false;
   drop_framebuffer(&fbos->optimized_no_blur_buffer);
   fbos->optimized_blur_valid = false;
   fbos->optimized_blur_source_width = 0;
@@ -369,6 +373,7 @@ struct fx_renderer_stats fx_renderer_get_stats_for_test(struct wlr_renderer* wlr
       out.live_scratch_bytes += fx_framebuffer_bytes(fbos->scratch.entries[i].fb);
     }
     out.live_cache_bytes += fx_framebuffer_bytes(fbos->optimized_blur_buffer);
+    out.live_cache_bytes += fx_framebuffer_bytes(fbos->optimized_full_blur_buffer);
     out.live_cache_bytes += fx_framebuffer_bytes(fbos->optimized_no_blur_buffer);
   }
   return out;

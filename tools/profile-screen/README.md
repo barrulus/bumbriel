@@ -116,3 +116,22 @@ nix develop .#profile --command python3 tools/profile-screen/run.py \
 ```
 
 Headless mode validates startup, all shader cases, Tracy connection, exports, and cleanup. By default it uses software rendering; `--render-node` selects a GPU for driver-path validation. It has no native scanout/vblank timing. Intel headless capture was validated during development. The NVIDIA headless path on the development host left timestamp queries pending and was correctly rejected; it is not a validated measurement path. Its artifacts are explicitly marked `smoke_only`; they must not be reported as hardware benchmark results.
+
+## Experiment 1: completed blur cache
+
+`--full-blur-cache` opts into retaining the full-resolution final upsample in addition to the existing half-resolution cache. It is off by default. Full-strength cached blur uses ordinary texture composition; partial-strength/live blur and allocation failure retain their existing paths. The cache follows background regeneration, size/format changes, renderer teardown, and idle retirement. Its memory is included in renderer cache statistics. A full-screen image costs about 7.9 MiB at 1080p with 32-bit pixels, or 15.8 MiB with FP16 RGBA.
+
+Run matching captures from the TTY with the same workload and binary:
+
+```sh
+~/umbriel-harness --workload combined
+~/umbriel-harness --workload combined --full-blur-cache
+```
+
+Repeat in reverse order to check ordering effects. The option also works with `baseline`, `transparency`, and `blur`. Metadata records `full_blur_cache`; CPU blur zones record `Full Blur Cache Used`. Check that reuse occurs before interpreting timings. This experiment may change rounding and noise placement during translated composition, so it remains opt-in pending visual and native performance validation.
+
+The equivalent renderer environment flag is `UMBRIEL_EXPERIMENT_FULL_BLUR_CACHE=1`. Run the optimized blur checks with that flag to exercise invalidation and image comparisons. Set `CHECK_SHUTDOWN=ipc` when using the Tracy build: its early worker threads can receive termination signals outside Wayland's signal handling; IPC still checks a clean compositor exit. Normal harness runs retain signal-based shutdown by default. `render/optimized_blur_composite` compares the experimental path with the existing stored-upsample reference at the same frozen animation time.
+
+After this comparison, investigate avoidable blur coverage/overdraw, then the extra output conversion pass with screen effects. Keep each experiment independently measurable; do not combine unvalidated changes in one timing result.
+
+Validation for the first experiment: six harness Python tests, fourteen focused Intel GPU tests (including full-cache eviction), and seven compositor checks passed. The new optimized-blur image comparison also passes with the experiment disabled. Native performance measurements are still required before deciding whether to retain this tradeoff.
