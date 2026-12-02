@@ -4,6 +4,23 @@ This file collects contributor-facing details for Umbriel: design goals, stack n
 
 For dependencies and normal build commands, start with [building from source](docs/user/building.md). For what the project accepts and declines, read [SCOPE.md](SCOPE.md): it is the reference used when triaging feature requests and unsolicited pull requests.
 
+## Bumbriel continuous integration
+
+Run CI commands through `nix develop`; `flake.lock` pins the dependencies and the development shell supplies Clang tools 22 for both local formatting and CI.
+
+- `nix develop --command bash tools/ci/format.sh` checks source and documentation formatting, workflow syntax, and CI shell scripts.
+- `nix develop --command bash tools/ci/check.sh` runs unit tests and the PR headless regression set: layout, focus, fullscreen, window frames, curvature, and effect reloads. It runs the harness even if a unit test fails.
+- `nix develop --command bash tools/ci/check.sh debug full` runs the full headless suite.
+- `nix develop --command bash tools/ci/check.sh asan smoke` runs unit tests and the PR regressions with AddressSanitizer.
+
+`CI` runs on pull requests and pushes to `main`. Its `Required` job passes only when quality, regression tests, and the release package build all succeed. No workflow path filters can leave this check pending. Compilation uses ccache; the Nix store is cached separately. Diagnostic artifacts and explicit Meson skip summaries are retained for seven days.
+
+`Extended checks` runs weekly and on demand: the full debug harness, the ASan regression set, full clang-tidy, and the ARM64 release package. These checks do not gate ordinary PRs. The primary supported CI environment is the locked Nix environment; rolling Arch and Alpine package feeds are no longer merge gates.
+
+Hosted CI selects the locked Mesa driver and software rendering. The ephemeral hosted runner grants its test user access to `/dev/udmabuf`, which wlroots needs for software-rendered buffer allocation; the tests themselves run unprivileged. DRM-dependent renderer tests retain their capability checks and report skips when suitable hardware is absent; a green hosted run does not establish GPU/HDR coverage. Run `just gpu-test` and the renderer tests on suitable hardware when changing those paths. Allocation or rendering failures on an available device remain failures, not automatic skips.
+
+The release workflow validates `v<VERSION>` tags and creates release notes; it does not publish binaries. CI needs no Noctalia organization app, project, or Cachix publishing credentials.
+
 ## Design Principles
 
 - Thin layer over wlroots 0.20 + `umbrielfx`: lean on the libraries, do not reimplement them.

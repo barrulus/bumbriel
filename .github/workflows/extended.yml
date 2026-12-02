@@ -1,0 +1,101 @@
+name: Extended checks
+
+on:
+  schedule:
+    - cron: '23 5 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: extended-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CCACHE_MAXSIZE: 500M
+  LIBGL_ALWAYS_SOFTWARE: '1'
+
+jobs:
+  regression:
+    name: ${{ matrix.mode }} regression tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - mode: debug
+            coverage: full
+          - mode: asan
+            coverage: smoke
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@13d8dd58da0234aa297dedd986986ccb8e7f3e24 # v31
+      - uses: nix-community/cache-nix-action@7df957e333c1e5da7721f60227dbba6d06080569 # v7
+        with:
+          primary-key: nix-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('flake.lock', 'nix/*.nix') }}
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.cache/ccache
+          key: ccache-${{ runner.arch }}-${{ github.job }}-${{ matrix.mode || 'debug' }}-${{ hashFiles('flake.lock') }}-${{ github.sha }}
+          restore-keys: ccache-${{ runner.arch }}-${{ github.job }}-${{ matrix.mode || 'debug' }}-${{ hashFiles('flake.lock') }}-
+      - name: Allow software-renderer buffer allocation
+        # Only the ephemeral hosted runner is changed; tests still run unprivileged.
+        run: |
+          test -c /dev/udmabuf || sudo modprobe udmabuf
+          sudo chown "$(id -u):$(id -g)" /dev/udmabuf
+          test -r /dev/udmabuf && test -w /dev/udmabuf
+      - name: Run regression suite
+        env:
+          MODE: ${{ matrix.mode }}
+          COVERAGE: ${{ matrix.coverage }}
+        run: nix develop --command bash tools/ci/check.sh "$MODE" "$COVERAGE"
+      - name: Summarize results and collect diagnostics
+        if: always()
+        env:
+          MODE: ${{ matrix.mode }}
+        run: bash tools/ci/report.sh "$MODE"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: diagnostics-${{ matrix.mode }}
+          path: |
+            ci-results/
+            build-${{ matrix.mode }}/meson-logs/
+          retention-days: 7
+
+  lint:
+    name: Full clang-tidy
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@13d8dd58da0234aa297dedd986986ccb8e7f3e24 # v31
+      - uses: nix-community/cache-nix-action@7df957e333c1e5da7721f60227dbba6d06080569 # v7
+        with:
+          primary-key: nix-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('flake.lock', 'nix/*.nix') }}
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.cache/ccache
+          key: ccache-${{ runner.arch }}-${{ github.job }}-${{ hashFiles('flake.lock') }}-${{ github.sha }}
+          restore-keys: ccache-${{ runner.arch }}-${{ github.job }}-${{ hashFiles('flake.lock') }}-
+      - run: nix develop --command just lint
+
+  arm:
+    name: ARM64 package
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@13d8dd58da0234aa297dedd986986ccb8e7f3e24 # v31
+      - uses: nix-community/cache-nix-action@7df957e333c1e5da7721f60227dbba6d06080569 # v7
+        with:
+          primary-key: nix-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('flake.lock', 'nix/*.nix') }}
+      - run: nix build .#default --no-link --print-build-logs

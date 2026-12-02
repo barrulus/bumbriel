@@ -32,7 +32,7 @@ namespace umbriel {
     const bool configured = m_curvatureOverride.value_or(rule.curved.value_or(settings.enabled));
     m_curvatureEnabled = !scheduledFullscreen() && configured;
     const bool enabled = m_curvatureEnabled && effectRegistry().curvatureShader() != nullptr;
-    const double now = static_cast<double>(m_server->animationClockMsec());
+    const auto now = static_cast<double>(m_server->animationClockMsec());
     const auto update = [&](AnimatedValue& value, double strength) {
       const double target = enabled ? strength : 0.0;
       // Flatten immediately on fullscreen entry, even during a curve transition.

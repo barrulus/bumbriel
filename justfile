@@ -136,9 +136,10 @@ gpu-test m=mode: (_ensure-configured m) (_enable-tests m)
     ninja -C build-{{m}} umbrielfx/umbrielfx-renderer-test
     ./build-{{m}}/umbrielfx/umbrielfx-renderer-test "${nodes[@]}"
 
-# Regressions for the GitHub workflow scripts. Pure Python, builds nothing.
+# Validate GitHub workflows and CI shell entry points.
 test-workflows:
-    python3 -m unittest discover -s .github/workflows/scripts -p 'test_*.py'
+    actionlint
+    shellcheck tools/ci/*.sh
 
 # Harness checks: the whole suite, or the ones whose names contain any given fragment, each against its own headless compositor instance. `just check overview/wheel`, `just check overview/wheel input_method`, `just check overview/`, `just check overview/wheel -v` to keep the output of passing checks. Checks run several at a time; `just check -j16` or `CHECK_JOBS=16` changes how many. Another build directory is `mode=`, as in `just mode=asan check overview/wheel`.
 [no-exit-message]
