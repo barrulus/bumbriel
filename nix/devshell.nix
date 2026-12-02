@@ -15,6 +15,9 @@ pkgs.mkShell {
   nativeBuildInputs = with pkgs; [
     just
     lefthook
+    actionlint
+    shellcheck
+    ccache
     meson
     ninja
     pkg-config
@@ -31,7 +34,7 @@ pkgs.mkShell {
     jq
     foot
     python3
-	nodejs
+    nodejs
     imagemagick
     procps
     xwayland
