@@ -40,8 +40,8 @@ jobs:
       - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ~/.cache/ccache
-          key: ccache-${{ runner.arch }}-${{ github.job }}-${{ hashFiles('flake.lock') }}-${{ github.sha }}
-          restore-keys: ccache-${{ runner.arch }}-${{ github.job }}-${{ hashFiles('flake.lock') }}-
+          key: ccache-${{ runner.arch }}-${{ github.job }}-${{ matrix.mode || 'debug' }}-${{ hashFiles('flake.lock') }}-${{ github.sha }}
+          restore-keys: ccache-${{ runner.arch }}-${{ github.job }}-${{ matrix.mode || 'debug' }}-${{ hashFiles('flake.lock') }}-
       - name: Run regression suite
         env:
           MODE: ${{ matrix.mode }}
@@ -76,8 +76,8 @@ jobs:
       - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ~/.cache/ccache
-          key: ccache-${{ runner.arch }}-${{ github.job }}-${{ hashFiles('flake.lock') }}-${{ github.sha }}
-          restore-keys: ccache-${{ runner.arch }}-${{ github.job }}-${{ hashFiles('flake.lock') }}-
+          key: ccache-${{ runner.arch }}-${{ github.job }}-${{ matrix.mode || 'debug' }}-${{ hashFiles('flake.lock') }}-${{ github.sha }}
+          restore-keys: ccache-${{ runner.arch }}-${{ github.job }}-${{ matrix.mode || 'debug' }}-${{ hashFiles('flake.lock') }}-
       - run: nix develop --command just lint
 
   arm:
