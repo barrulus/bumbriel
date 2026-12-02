@@ -5605,10 +5605,8 @@ static void scene_output_handle_commit(struct wl_listener* listener, void* data)
     wlr_output_schedule_frame(scene_output->output);
   }
 
-  TRACY_WHEN_CONNECTED({
-    // Queue a new frame as soon as possible when profiling
-    wlr_output_schedule_frame(scene_output->output);
-  })
+  // Profiling must preserve normal frame scheduling. The capture harness
+  // requests final query-drain frames explicitly after its measured phases.
 
   // Next time the output is enabled, try to re-apply the gamma LUT
   if (scene_output->scene->gamma_control_manager_v1
@@ -7177,6 +7175,16 @@ static bool scene_output_build_state(
       && scene_output_mark_optimized_blur_dirty(
                                           &render_data.logical, &scene_output->scene->tree.node, false, &rebuild_box
       );
+  {
+    TRACY_ZONE_START_N("optimized blur rebuild decision");
+    TRACY_WHEN_CONNECTED(TRACY_ZONE_TEXT_f(
+                             "valid=%d consumer=%d partial=%d dirty=%d rebuild=%d box=%d,%d %dx%d", has_optimized_blur,
+                             blur_usage.has_optimized_consumer, blur_usage.has_partial_optimized,
+                             blur_usage.has_dirty_optimized_marker, rebuild_optimized_blur, rebuild_box.x,
+                             rebuild_box.y, rebuild_box.width, rebuild_box.height
+    );)
+    TRACY_ZONE_END;
+  }
   if (rebuild_optimized_blur) {
     // Un-cull backdrop nodes beneath the settled or evicted optimized blur
     // before building the render list so this frame captures the needed backdrop.

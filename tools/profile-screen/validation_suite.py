@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run baseline/optimized/optimized/baseline for three Tracy-disabled workloads."""
+"""Run balanced Tracy-disabled comparisons or targeted background Tracy captures."""
 import argparse
 import json
 from pathlib import Path
@@ -10,7 +10,10 @@ import time
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def build_plan():
+def build_plan(tracy=False):
+    if tracy:
+        return [{'background': background, 'optimized': True}
+                for background in ['static', 'changing', 'small-updates', 'small-updates', 'changing', 'static']]
     return [{'background': background, 'optimized': optimized}
             for background in ['static', 'changing', 'small-updates']
             for optimized in [False, True, True, False]]
@@ -18,7 +21,9 @@ def build_plan():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--validation-suite', action='store_true')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--validation-suite', action='store_true')
+    mode.add_argument('--tracy-suite', action='store_true')
     parser.add_argument('--repeats', type=int, default=1)
     parser.add_argument('--slides', type=int, default=20)
     parser.add_argument('--background-hz', type=float, default=30)
@@ -30,16 +35,18 @@ def main():
         parser.error('The validation suite controls workload, background and optimization flags itself')
     if args.repeats < 1 or args.slides < 2 or args.slides % 2 or not 1 <= args.background_hz <= 144:
         parser.error('Use positive repeats, even slides >= 2, and background-hz between 1 and 144')
-    root = (args.results or ROOT / 'profile-results' / time.strftime('validation-%Y%m%d-%H%M%S')).resolve()
+    prefix = 'background-tracy' if args.tracy_suite else 'validation'
+    root = (args.results or ROOT / 'profile-results' / time.strftime(prefix + '-%Y%m%d-%H%M%S')).resolve()
     root.mkdir(parents=True, exist_ok=False)
-    manifest = {'complete': False, 'runs': []}
+    plan = build_plan(args.tracy_suite)
+    manifest = {'complete': False, 'tracy': args.tracy_suite, 'runs': []}
     print(f'Validation suite: {root}', flush=True)
-    print('12 runs, normally about 12–15 minutes; results are saved after each run.', flush=True)
-    for index, item in enumerate(build_plan(), 1):
+    print(f'{len(plan)} runs; results are saved after each run.', flush=True)
+    for index, item in enumerate(plan, 1):
         tag = 'optimized' if item['optimized'] else 'baseline'
         directory = root / f"{index:02d}-{item['background']}-{tag}"
         command = [sys.executable, str(Path(__file__).with_name('run.py')), *common,
-                   '--uninstrumented', '--workload', 'combined', '--background', item['background'],
+                   *([] if args.tracy_suite else ['--uninstrumented']), '--workload', 'combined', '--background', item['background'],
                    '--background-hz', str(args.background_hz), '--repeats', str(args.repeats),
                    '--slides', str(args.slides), '--results', str(directory)]
         if item['optimized']:
@@ -47,7 +54,7 @@ def main():
         entry = {**item, 'directory': str(directory), 'complete': False}
         manifest['runs'].append(entry)
         (root / 'suite.json').write_text(json.dumps(manifest, indent=2))
-        print(f"Run {index}/12: {item['background']} / {tag}", flush=True)
+        print(f"Run {index}/{len(plan)}: {item['background']} / {tag}", flush=True)
         subprocess.run(command, check=True)
         entry['complete'] = True
         (root / 'suite.json').write_text(json.dumps(manifest, indent=2))

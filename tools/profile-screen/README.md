@@ -184,3 +184,10 @@ Results go into a new `profile-results/validation-<timestamp>/` directory. `suit
 Presentation statistics include only intervals wholly inside 50–400 ms after each slide, excluding deliberate idle gaps. Vblank sequence steps identify longer presentation intervals. CPU and DRM engine counters measure aggregate work per output commit; **they are not individual frame GPU latency**. The bounded presentation recorder is harness-only and inactive outside measured phases. Metadata marks headless smoke runs, which do not provide native performance evidence.
 
 For an individual comparison, use `--uninstrumented --workload combined --background small-updates`, adding optimization flags as needed. `--background changing` and `--background-hz 30` also work with the Tracy build for detailed diagnosis. The full suite accepts `--slides`, `--repeats`, `--background-hz`, and a fresh `--results` destination.
+
+
+## Background pacing diagnosis
+
+Run `~/umbriel-harness --tracy-suite` from the logged-out TTY. This captures six sessions with all three optimizations enabled: static, changing, small-updates, then the reverse order. Each captures all four shader cases, including shader off, at the same default 30 Hz background update rate. Allow roughly 6–10 minutes including Tracy export. Results are saved separately under `profile-results/background-tracy-<timestamp>/`, with a completion manifest and the usual CPU/GPU traces, presentation plots and counters. Existing captures remain untouched.
+
+Tracy no longer forces an extra frame after every output commit. This preserves natural scheduling while profiling; older traces used that scheduling behavior and should not be used as precise pacing controls for this suite. GPU query-drain requests remain outside measured phases. The `optimized blur rebuild decision` CPU marker records cache validity, consumers, dirty-marker state and rebuild bounds; existing GPU blur zones show the actual rebuild cost. Compare these events against the output presentation plots to distinguish cache work from scheduling delays. Tracy itself adds overhead, so use the completed Tracy-disabled suite as the native performance reference.

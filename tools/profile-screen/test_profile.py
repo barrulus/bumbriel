@@ -24,6 +24,12 @@ suite = load('validation_suite')
 
 
 class ProfileTest(unittest.TestCase):
+    def test_tracy_suite_reverses_background_order(self):
+        plan = suite.build_plan(tracy=True)
+        self.assertEqual([r['background'] for r in plan],
+                         ['static', 'changing', 'small-updates', 'small-updates', 'changing', 'static'])
+        self.assertTrue(all(r['optimized'] for r in plan))
+
     def test_validation_suite_balances_each_background(self):
         plan = suite.build_plan()
         self.assertEqual(len(plan), 12)
