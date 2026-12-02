@@ -34,11 +34,28 @@
 #include <string>
 #include <utility>
 
+#ifdef TRACY_ENABLE
+#include <tracy/Tracy.hpp>
+#endif
+
 extern "C" {
 #include <umbrielfx/render/effect.h>
 }
 
 namespace umbriel {
+
+#ifdef TRACY_ENABLE
+  nlohmann::json IpcCommands::profileMark(Server& /*server*/, IpcArgs args) {
+    if (args.size() > 1 || (!args.empty() && args.front().size() > 256)) {
+      return {{"err", "expected an optional label of at most 256 bytes"}};
+    }
+    const bool connected = TracyIsConnected;
+    if (connected && !args.empty()) {
+      TracyMessage(args.front().data(), args.front().size());
+    }
+    return {{"ok", {{"connected", connected}}}};
+  }
+#endif
 
   namespace {
     std::string_view shortcutSourceName(GlobalShortcutSource source) {
@@ -1684,6 +1701,10 @@ namespace umbriel {
        IpcCommandGroup::Config, true, &IpcCommands::configUnset, nullptr},
       {"effects", "", "inspect effect presets, pools, and owner selections", IpcCommandGroup::Inspect, false,
        &IpcCommands::effects, &printEffects},
+#ifdef TRACY_ENABLE
+      {"profile-mark", "[label]", "query Tracy connection and mark a profiling phase", IpcCommandGroup::Inspect, true,
+       &IpcCommands::profileMark, nullptr},
+#endif
       {"windows", "", "list windows (app id and title)", IpcCommandGroup::Inspect, false, &IpcCommands::windows,
        &printWindows},
       {"focused-window", "", "print the focused window (app id and title)", IpcCommandGroup::Inspect, false,

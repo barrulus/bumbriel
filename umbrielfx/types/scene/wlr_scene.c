@@ -5074,6 +5074,7 @@ scene_output_acknowledge_damage(struct wlr_scene_output* scene_output, const str
 
 static void
 render_workspace_scene(const struct wlr_scene_output_state_options* options, const struct render_data* data) {
+  TRACY_SCOPE_CPU("workspace scene render");
   if (options->workspace_from == NULL) {
     render_animated_range(data->entries, data->entry_count - 1, 0, NULL, data);
     return;
@@ -5508,6 +5509,7 @@ static void render_output_effect(
 
 // The screen slot, then the cursor slot over its result.
 static void render_output_effects(struct scene_output_effects* effects, const struct render_data* data) {
+  TRACY_SCOPE_CPU("output effects dispatch");
   if (effects == NULL || (data->effect_capture && !data->include_capture_effects)) {
     return;
   }
@@ -6905,6 +6907,7 @@ static bool expand_damage_to_effects(
     const struct scene_output_effects* output_effects, const struct render_data* data, pixman_region32_t* damage,
     bool commit
 ) {
+  TRACY_SCOPE_CPU("effect damage expansion");
   const bool box_effects = effects != NULL && (effects->persistent > 0 || effects->bounded > 0);
   if (!box_effects && !output_effects_active(output_effects)) {
     return false;
@@ -6946,6 +6949,7 @@ static void render_background(
     struct wlr_render_pass* render_pass, const struct wlr_scene* scene, const struct wlr_buffer* buffer,
     const pixman_region32_t* clip, enum wlr_render_blend_mode blend_mode
 ) {
+  TRACY_SCOPE_CPU("scene background");
   wlr_render_pass_add_rect(
       render_pass,
       &(struct wlr_render_rect_options){
@@ -7040,6 +7044,7 @@ static bool scene_output_build_state(
     struct wlr_scene_output* scene_output, struct wlr_output_state* state,
     const struct wlr_scene_output_state_options* options
 ) {
+  TRACY_SCOPE_CPU("scene output build");
   struct wlr_scene_output_state_options default_options = {0};
   if (!options) {
     options = &default_options;

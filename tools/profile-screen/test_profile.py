@@ -1,0 +1,82 @@
+"""Regression coverage for phase accounting and the harness IPC contract."""
+import importlib.util
+import json
+from pathlib import Path
+import socket
+import tempfile
+import threading
+import unittest
+
+HERE = Path(__file__).resolve().parent
+
+
+def load(name):
+    spec = importlib.util.spec_from_file_location(name, HERE / f'{name}.py')
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+run = load('run')
+export = load('export')
+
+
+class ProfileTest(unittest.TestCase):
+    def test_marker_request_includes_optional_args_and_propagates_errors(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = str(Path(directory) / 'ipc')
+            with socket.socket(socket.AF_UNIX) as server:
+                server.bind(path)
+                server.listen()
+                requests = []
+
+                def respond():
+                    for reply in ({'ok': {'connected': True}}, {'err': 'disconnected'}):
+                        with server.accept()[0] as peer:
+                            with peer.makefile('rb') as stream:
+                                requests.append(json.loads(stream.readline()))
+                            peer.sendall((json.dumps(reply) + '\n').encode())
+
+                thread = threading.Thread(target=respond)
+                thread.start()
+                self.assertTrue(run.ipc(path, 'profile-mark')['connected'])
+                with self.assertRaisesRegex(RuntimeError, 'disconnected'):
+                    run.ipc(path, 'profile-mark', args=['BEGIN 1/off'])
+                thread.join(timeout=2)
+                self.assertEqual(requests[0], {'cmd': 'profile-mark', 'args': []})
+                self.assertEqual(requests[1]['args'], ['BEGIN 1/off'])
+
+    def test_summary_excludes_warmup_and_boundary_crossing_events(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'messages.tsv').write_text('MessageName\ttotal_ns\nWARMUP 1/off\t0\nBEGIN 1/off\t100\nEND 1/off\t200\n')
+            (root / 'cpu-events.tsv').write_text('name\tns_since_start\texec_time_ns\ncopy\t10\t5\ncopy\t110\t20\ncopy\t190\t20\n')
+            (root / 'gpu-events.tsv').write_text('name\tTime from start of program\tGPU execution time\ncopy\t110\t30\ncopy\t120\t-1\n')
+            self.assertEqual(len(export.summarize(root)), 2)
+            self.assertIn('1/off,cpu,copy,1,', (root / 'zone-summary.csv').read_text())
+            self.assertIn('1/off,gpu,copy,1,', (root / 'zone-summary.csv').read_text())
+
+    def test_multiline_tracy_zone_text(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'zones.tsv'
+            path.write_text('name\tns_since_start\texec_time_ns\tvalue\n'
+                            'draw\t100\t10\tfirst line\nsecond line\n'
+                            'copy\t120\t20\tlast\n')
+            rows = list(export.read_rows(path))
+            self.assertEqual(len(rows), 2)
+            self.assertEqual(rows[0]['value'], 'first line\nsecond line')
+            self.assertEqual(rows[1]['exec_time_ns'], '20')
+
+    def test_incomplete_capture_rejected(self):
+        with self.assertRaisesRegex(ValueError, 'incomplete'):
+            export.phase_intervals([{'MessageName': 'BEGIN 1/off', 'total_ns': '100'}])
+
+    def test_native_run_rejects_terminal_window(self):
+        from unittest.mock import patch
+        with patch.object(run.os, 'geteuid', return_value=1000), patch.object(run.sys.stdin, 'isatty', return_value=False):
+            with self.assertRaisesRegex(RuntimeError, 'Linux VT'):
+                run.native_preflight()
+
+
+if __name__ == '__main__':
+    unittest.main()

@@ -2,6 +2,7 @@
 
 #include "render/egl.h"
 #include "render/fx_renderer/fx_renderer.h"
+#include "render/tracy.h"
 #include "umbrielfx/render/fx_renderer/fx_renderer.h"
 
 #include <stdlib.h>
@@ -74,6 +75,7 @@ static void drop_framebuffer(struct fx_framebuffer** buffer) {
 
 struct fx_framebuffer*
 fx_scratch_acquire(struct fx_offscreen_buffers* fbos, int width, int height, uint32_t drm_format) {
+  TRACY_SCOPE_CPU("scratch pool lookup");
   if (fbos == NULL || fbos->allocator == NULL || width <= 0 || height <= 0) {
     return NULL;
   }
@@ -135,6 +137,7 @@ void fx_scratch_release(struct fx_offscreen_buffers* fbos, struct fx_framebuffer
 }
 
 void fx_scratch_end_frame(struct fx_offscreen_buffers* fbos, uint32_t max_idle_frames) {
+  TRACY_SCOPE_CPU("scratch pool retirement");
   if (fbos == NULL) {
     return;
   }

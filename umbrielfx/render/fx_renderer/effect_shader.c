@@ -2,6 +2,7 @@
 #include "render/fx_renderer/effect.h"
 #include "render/fx_renderer/fx_renderer.h"
 #include "render/fx_renderer/shaders.h"
+#include "render/tracy.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -303,6 +304,7 @@ void fx_effect_shader_bind_uniform_data(
     struct fx_effect_shader* shader, const char* name, enum fx_uniform_type type, unsigned element_count,
     const void* data, size_t data_bytes
 ) {
+  TRACY_SCOPE_CPU("effect uniform upload");
   struct fx_effect_uniform* cached = (struct fx_effect_uniform*)fx_effect_shader_uniform(shader, name);
   if (cached == NULL) {
     return;
@@ -377,6 +379,7 @@ static void reset_optional_uniforms(struct fx_effect_shader* shader) {
 void fx_effect_shader_bind_parameters(
     struct fx_effect_shader* shader, const struct fx_animation_parameters* parameters
 ) {
+  TRACY_SCOPE_CPU("effect parameter upload");
   reset_optional_uniforms(shader);
   for (unsigned i = 0; i < parameters->uniform_count && i < FX_UNIFORMS_MAX; i++) {
     fx_effect_shader_bind_uniform(shader, &parameters->uniforms[i]);

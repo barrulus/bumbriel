@@ -244,3 +244,7 @@ The expand walk runs only while the scene has effect state, and also on the disa
 - Scanout state is logged only on transitions, as `Direct scan-out enabled` or `disabled` with no output name (`wlr_scene.c:5414`). `prev_scanout` starts false, so an output that never scanned out once logs nothing at all rather than logging a refusal, and on a multi-output machine the lines cannot be attributed. Every build records them, since the log file is unfiltered and `wlr_log_init` asks wlroots for every level (`src/main.cpp:303-305`). The neighboring `types/output/render.c` lines are wlroots' render lock, which Umbriel takes while an output animates, not the scene's decision.
 - `umbriel tearing` reports per output `last_commit_tearing`, `last_presentation_presented`, and a `fallback_reason` naming whichever tearing veto applied. It says nothing about scanout.
 - GPU zones need `EXT_disjoint_timer_query`. Without it the GPU timeline is empty and the CPU timeline is unaffected.
+
+## Native screen-effect profiling harness
+
+For a repeatable off/pass-through/contrast/vibrance comparison, use the [TTY profiling harness](../../tools/profile-screen/README.md). It builds a matching enabled Tracy client and tools, launches an isolated native compositor with static fixture windows, marks warm-up and measurement phases, and exports CPU/GPU stage distributions. It rejects incomplete GPU captures and records mode, renderer, configuration, source revision, and binary/shader hashes. Native runs must start from a logged-in Linux VT after the desktop has exited.

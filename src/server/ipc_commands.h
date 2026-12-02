@@ -23,6 +23,9 @@ namespace umbriel {
   using IpcArgs = std::span<const std::string>;
 
   struct IpcCommands {
+#ifdef TRACY_ENABLE
+    static nlohmann::json profileMark(Server& server, IpcArgs args);
+#endif
     static nlohmann::json keyboardLayouts(Server& server, IpcArgs args);
     static nlohmann::json inputCapturePermissions(Server& server, IpcArgs args);
     static nlohmann::json inputCaptureRevoke(Server& server, IpcArgs args);

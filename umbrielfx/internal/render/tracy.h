@@ -29,7 +29,24 @@ void tracy_gpu_zone_end(struct tracy_gpu_zone_context* ctx);
 void tracy_gpu_context_collect(struct tracy_data* tracy_data);
 void tracy_gpu_context_destroy(struct tracy_data* tracy_data);
 struct tracy_data* tracy_gpu_context_new(struct fx_renderer* renderer);
+
+// Scope cleanup balances nested zones on early returns as well as normal exits.
+// CPU scopes are also safe around imports that temporarily change EGL contexts.
+static inline void tracy_cpu_scope_end(TracyCZoneCtx* ctx) { TracyCZoneEnd(*ctx); }
+#define TRACY_SCOPE_CPU(name)                                                                                          \
+  TracyCZoneN(scope_cpu_begin, name, true);                                                                            \
+  TracyCZoneCtx scope_cpu __attribute__((cleanup(tracy_cpu_scope_end))) = scope_cpu_begin
+#define TRACY_SCOPE_GPU(renderer, name)                                                                                \
+  struct tracy_gpu_zone_context scope_gpu __attribute__((cleanup(tracy_gpu_zone_end))) = {0};                          \
+  tracy_gpu_zone_begin((renderer)->tracy_data, &scope_gpu, __LINE__, __FILE__, __func__, name)
+#else
+#define TRACY_SCOPE_CPU(name)
+#define TRACY_SCOPE_GPU(renderer, name)
 #endif // TRACY_ENABLE
+
+#define TRACY_SCOPE_BOTH(renderer, name)                                                                               \
+  TRACY_SCOPE_CPU(name);                                                                                               \
+  TRACY_SCOPE_GPU(renderer, name)
 
 #define TRACY_WHEN_CONNECTED(fn) TRACY_FN(if (TracyCIsConnected){fn})
 

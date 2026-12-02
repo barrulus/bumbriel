@@ -192,6 +192,7 @@ ensure_offscreen_buffer(struct fx_gles_render_pass* pass, struct fx_framebuffer*
 
 static struct fx_framebuffer*
 acquire_scratch_buffer(struct fx_gles_render_pass* pass, bool alpha, int width, int height) {
+  TRACY_SCOPE_CPU("scratch acquire");
   struct fx_offscreen_buffers* fbos = pass->fx_offscreen_buffers;
   if (fbos == NULL) {
     pass->animation_failed = true;
@@ -418,6 +419,7 @@ struct fx_gles_render_pass* fx_get_render_pass(struct wlr_render_pass* render_pa
 }
 
 static bool render_pass_apply_output_transform(struct fx_gles_render_pass* pass) {
+  TRACY_SCOPE_BOTH(pass->buffer->renderer, "output transform");
   if (pass->buffer == pass->output_buffer || !pixman_region32_not_empty(&pass->updated_region)) {
     return true;
   }
@@ -465,7 +467,10 @@ static bool render_pass_apply_output_transform(struct fx_gles_render_pass* pass)
 
   set_proj_matrix(shader->proj, pass->projection_matrix, &box);
   set_tex_matrix(shader->tex_proj, WL_OUTPUT_TRANSFORM_NORMAL, &src_box);
-  render(&box, &pass->updated_region, shader->pos_attrib);
+  {
+    TRACY_SCOPE_BOTH(renderer, "output transform draw");
+    render(&box, &pass->updated_region, shader->pos_attrib);
+  }
 
   glActiveTexture(GL_TEXTURE1);
   glBindTexture(GL_TEXTURE_2D, 0);
@@ -478,6 +483,7 @@ static bool render_pass_apply_output_transform(struct fx_gles_render_pass* pass)
 // Attach the render fence to the target's DMA-BUF, as wlroots' Vulkan renderer does, and wait on it where the
 // driver ignores implicit fences. False when there is no fence to order the client's read.
 static bool sync_implicit_target(struct fx_renderer* renderer, struct wlr_buffer* buffer) {
+  TRACY_SCOPE_CPU("submit implicit synchronization");
   struct wlr_egl* egl = renderer->egl;
   EGLSyncKHR sync = wlr_egl_create_sync(egl, -1);
   if (sync == EGL_NO_SYNC_KHR) {
@@ -563,32 +569,35 @@ static bool render_pass_submit(struct wlr_render_pass* wlr_pass) {
 
   TRACY_FN(tracy_gpu_zone_end(&gpu_ctx); tracy_gpu_zone_end(&pass->frame_gpu_zone); gpu_zones_open = false;)
 
-  if (pass->signal_timeline != NULL) {
-    EGLSyncKHR sync = wlr_egl_create_sync(renderer->egl, -1);
-    if (sync == EGL_NO_SYNC_KHR) {
-      goto out;
-    }
+  {
+    TRACY_SCOPE_CPU("submit synchronization and flush");
+    if (pass->signal_timeline != NULL) {
+      EGLSyncKHR sync = wlr_egl_create_sync(renderer->egl, -1);
+      if (sync == EGL_NO_SYNC_KHR) {
+        goto out;
+      }
 
-    int sync_file_fd = wlr_egl_dup_fence_fd(renderer->egl, sync);
-    wlr_egl_destroy_sync(renderer->egl, sync);
-    if (sync_file_fd < 0) {
-      goto out;
-    }
+      int sync_file_fd = wlr_egl_dup_fence_fd(renderer->egl, sync);
+      wlr_egl_destroy_sync(renderer->egl, sync);
+      if (sync_file_fd < 0) {
+        goto out;
+      }
 
-    ok = wlr_drm_syncobj_timeline_import_sync_file(pass->signal_timeline, pass->signal_point, sync_file_fd);
-    close(sync_file_fd);
-    if (!ok) {
-      goto out;
-    }
-  } else if (pass->implicit_sync_target) {
-    if (!sync_implicit_target(renderer, pass->output_buffer->buffer)) {
+      ok = wlr_drm_syncobj_timeline_import_sync_file(pass->signal_timeline, pass->signal_point, sync_file_fd);
+      close(sync_file_fd);
+      if (!ok) {
+        goto out;
+      }
+    } else if (pass->implicit_sync_target) {
+      if (!sync_implicit_target(renderer, pass->output_buffer->buffer)) {
+        glFinish();
+      }
+    } else if (pass->output_target && renderer->nvidia_sync_workaround && renderer->egl->ignores_implicit_fences) {
+      // NVIDIA cannot order this output through implicit fences. Complete rendering before presenting it.
       glFinish();
+    } else {
+      glFlush();
     }
-  } else if (pass->output_target && renderer->nvidia_sync_workaround && renderer->egl->ignores_implicit_fences) {
-    // NVIDIA cannot order this output through implicit fences. Complete rendering before presenting it.
-    glFinish();
-  } else {
-    glFlush();
   }
 
   ok = !pass->capture_blocked;
@@ -800,6 +809,7 @@ static void set_tex_matrix(GLint loc, enum wl_output_transform trans, const stru
 }
 
 static bool push_capture(struct fx_gles_render_pass* pass, const struct wlr_box* box, bool group) {
+  TRACY_SCOPE_BOTH(pass->buffer->renderer, "capture acquire and clear");
   if (pass->fx_offscreen_buffers == NULL
       || pass->animation_depth == FX_ANIMATION_DEPTH
       || (group && pass->group_depth != 0)
@@ -1054,7 +1064,10 @@ static void draw_animation_texture(
   if (mark_updated) {
     render_pass_mark_updated(pass, box, clip);
   }
-  render(box, clip, shader->position);
+  {
+    TRACY_SCOPE_BOTH(pass->buffer->renderer, "effect draw");
+    render(box, clip, shader->position);
+  }
   if (shader->audio_tex >= 0) {
     glActiveTexture(GL_TEXTURE3);
     glBindTexture(GL_TEXTURE_2D, 0);
@@ -1075,6 +1088,7 @@ static void draw_animation_texture(
 }
 
 static struct wlr_texture* pop_animation_capture_fb(struct fx_gles_render_pass* pass, struct fx_framebuffer** out_fb) {
+  TRACY_SCOPE_BOTH(pass->buffer->renderer, "capture texture import");
   assert(pass->animation_depth > 0);
   pass->animation_depth--;
   if (pass->animation_depth < pass->group_depth) {
@@ -1410,6 +1424,7 @@ static void effect_composite(
     struct fx_gles_render_pass* pass, const struct fx_effect_composite* composite, struct wlr_texture* texture,
     const struct wlr_box* source_box
 ) {
+  TRACY_SCOPE_BOTH(pass->buffer->renderer, "effect composite and history");
   struct fx_effect_shader* shader = composite->shader;
   const struct fx_animation_parameters* parameters = composite->parameters;
   const enum wl_output_transform transform = composite->transform;
@@ -1563,6 +1578,7 @@ fallback:
 }
 
 void fx_render_pass_end_workspace(struct fx_gles_render_pass* pass, const struct fx_effect_composite* composite) {
+  TRACY_SCOPE_BOTH(pass->buffer->renderer, "workspace effect composite");
   struct wlr_texture* incoming = pop_animation_capture(pass);
   struct wlr_texture* outgoing = pop_animation_capture(pass);
   pass->workspace_incoming = incoming;
@@ -1588,6 +1604,7 @@ void fx_render_pass_end_effect(struct fx_gles_render_pass* pass, const struct fx
 }
 
 void fx_render_pass_effect_in_place(struct fx_gles_render_pass* pass, const struct fx_effect_composite* composite) {
+  TRACY_SCOPE_BOTH(pass->buffer->renderer, "in-place effect");
   if (pass->fx_offscreen_buffers == NULL) {
     return;
   }
@@ -1609,10 +1626,17 @@ void fx_render_pass_effect_in_place(struct fx_gles_render_pass* pass, const stru
   }
   pixman_region32_t region;
   pixman_region32_init_rect(&region, visible.x, visible.y, visible.width, visible.height);
-  const bool copied = fx_render_pass_read_to_buffer(pass, &region, source, pass->buffer);
+  bool copied;
+  {
+    TRACY_SCOPE_BOTH(pass->buffer->renderer, "in-place source copy");
+    copied = fx_render_pass_read_to_buffer(pass, &region, source, pass->buffer);
+  }
   pixman_region32_fini(&region);
-  struct wlr_texture* texture =
-      copied ? fx_texture_from_buffer(&pass->buffer->renderer->wlr_renderer, source->buffer) : NULL;
+  struct wlr_texture* texture;
+  {
+    TRACY_SCOPE_BOTH(pass->buffer->renderer, "in-place source import");
+    texture = copied ? fx_texture_from_buffer(&pass->buffer->renderer->wlr_renderer, source->buffer) : NULL;
+  }
   // Without a copy of this frame's pixels the subtree stays as drawn.
   if (texture == NULL || fx_get_texture(texture)->target != GL_TEXTURE_2D) {
     if (texture != NULL) {
@@ -3608,6 +3632,11 @@ bool fx_render_pass_read_to_buffer(
     goto done;
   }
 
+  TRACY_ZONE_TEXT_f(
+      "copy src=%dx%d format=0x%x dst=%dx%d format=0x%x rectangles=%d", src_buffer->buffer->width,
+      src_buffer->buffer->height, src_buffer->drm_format, dst_buffer->buffer->width, dst_buffer->buffer->height,
+      dst_buffer->drm_format, pixman_region32_n_rects(&region)
+  );
   const int dst_w = dst_buffer->buffer->width;
   const int dst_h = dst_buffer->buffer->height;
   const int src_w = src_buffer->buffer->width;
@@ -3677,6 +3706,7 @@ done:
 }
 
 bool fx_render_pass_save_effect_capture(struct fx_gles_render_pass* pass) {
+  TRACY_SCOPE_BOTH(pass->buffer->renderer, "capture unfiltered output");
   struct fx_framebuffer* output = pass->output_buffer;
   struct fx_renderer* renderer = output->renderer;
   struct fx_framebuffer** capture = &output->effect_capture_buffer;
@@ -3760,6 +3790,7 @@ struct fx_gles_render_pass* fx_begin_buffer_pass(
     struct wlr_color_transform* color_transform, struct fx_offscreen_buffers* output_buffers,
     enum wlr_color_transfer_function pq_sdr_transfer, bool offscreen_composition
 ) {
+  TRACY_SCOPE_CPU("render target setup");
   struct fx_renderer* renderer = buffer->renderer;
   struct wlr_buffer* wlr_buffer = buffer->buffer;
   const bool has_color_transform = color_transform != NULL;

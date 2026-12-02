@@ -49,6 +49,9 @@
       });
 
       devShells = forEachSystem (pkgs: {
+        profile = pkgs.callPackage ./nix/tracy-profile.nix {
+          umbriel = self.packages.${pkgs.stdenv.hostPlatform.system}.default;
+        };
         default = pkgs.callPackage ./nix/devshell.nix {
           umbriel = self.packages.${pkgs.stdenv.hostPlatform.system}.default;
         };

@@ -183,8 +183,8 @@ static struct wlr_render_pass* begin_buffer_pass_with_output(
 
   struct fx_framebuffer* buffer = fx_framebuffer_get_or_create(renderer, wlr_buffer);
   if (!buffer) {
-    wlr_egl_restore_context(&prev_ctx);
     TRACY_BOTH_ZONES_END_FAIL;
+    wlr_egl_restore_context(&prev_ctx);
     return NULL;
   }
 
@@ -193,8 +193,8 @@ static struct wlr_render_pass* begin_buffer_pass_with_output(
       output_buffers, pq_sdr_transfer, offscreen_composition
   );
   if (!pass) {
-    wlr_egl_restore_context(&prev_ctx);
     TRACY_BOTH_ZONES_END_FAIL;
+    wlr_egl_restore_context(&prev_ctx);
     return NULL;
   }
 

@@ -2,6 +2,7 @@
 #include "render/fx_renderer/fx_renderer.h"
 #include "render/pass.h"
 #include "render/pixel_format.h"
+#include "render/tracy.h"
 #include "umbrielfx/render/fx_renderer/fx_offscreen_buffers.h"
 #include "umbrielfx/render/fx_renderer/fx_renderer.h"
 
@@ -331,6 +332,7 @@ static struct wlr_texture* fx_texture_from_pixels(
     struct wlr_renderer* wlr_renderer, uint32_t drm_format, uint32_t stride, uint32_t width, uint32_t height,
     const void* data
 ) {
+  TRACY_SCOPE_CPU("texture SHM upload");
   struct fx_renderer* renderer = fx_get_renderer(wlr_renderer);
 
   const struct fx_pixel_format* fmt = get_fx_format_from_drm(drm_format);
@@ -525,6 +527,7 @@ static bool update_sdr_capture_buffer(struct fx_framebuffer* output_buffer) {
 }
 
 static struct wlr_texture* fx_texture_from_dmabuf(struct wlr_renderer* wlr_renderer, struct wlr_buffer* wlr_buffer) {
+  TRACY_SCOPE_CPU("texture DMA-BUF import");
   struct fx_renderer* renderer = fx_get_renderer(wlr_renderer);
   struct fx_framebuffer* buffer = fx_framebuffer_get_or_create(renderer, wlr_buffer);
   if (buffer == NULL) {
@@ -551,6 +554,7 @@ static struct wlr_texture* fx_texture_from_dmabuf(struct wlr_renderer* wlr_rende
 }
 
 struct wlr_texture* fx_texture_from_buffer(struct wlr_renderer* wlr_renderer, struct wlr_buffer* buffer) {
+  TRACY_SCOPE_CPU("texture from buffer");
   struct fx_renderer* renderer = fx_get_renderer(wlr_renderer);
 
   void* data;

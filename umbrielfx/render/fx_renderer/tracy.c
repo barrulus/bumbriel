@@ -30,6 +30,8 @@ struct tracy_data {
   struct fx_renderer* renderer;
 
   uint8_t context_id;
+  unsigned open_zones;
+  bool queue_full_reported;
 
   struct {
     uint32_t queries[QUERY_QUEUE_LEN];
@@ -53,7 +55,11 @@ void tracy_gpu_zone_begin(
     struct tracy_data* tracy_data, struct tracy_gpu_zone_context* out_ctx, const int line, const char* source,
     const char* func, const char* name
 ) {
-  if (out_ctx == NULL || tracy_data == NULL) {
+  if (out_ctx == NULL) {
+    return;
+  }
+  *out_ctx = (struct tracy_gpu_zone_context){0};
+  if (tracy_data == NULL) {
     return;
   }
 
@@ -67,6 +73,20 @@ void tracy_gpu_zone_begin(
   if (!out_ctx->is_active) {
     return;
   }
+
+  // Reserve one end timestamp for every open zone. A stalled driver must not
+  // wrap the ring and overwrite pending queries in a release profiling build.
+  const unsigned pending = (tracy_data->queue.head + QUERY_QUEUE_LEN - tracy_data->queue.tail) % QUERY_QUEUE_LEN;
+  if (QUERY_QUEUE_LEN - 1 - pending < tracy_data->open_zones + 2) {
+    out_ctx->is_active = false;
+    if (!tracy_data->queue_full_reported) {
+      TracyCMessageL("Tracy GPU query queue overflow: capture is incomplete");
+      wlr_log(WLR_ERROR, "Tracy GPU query queue overflow: capture is incomplete");
+      tracy_data->queue_full_reported = true;
+    }
+    return;
+  }
+  tracy_data->open_zones++;
 
   // Create the query object
   const unsigned int query = get_next_query_index(tracy_data);
@@ -100,6 +120,8 @@ void tracy_gpu_zone_end(struct tracy_gpu_zone_context* ctx) {
       .queryId = (uint16_t)query,
   };
   ___tracy_emit_gpu_zone_end(data);
+  tracy_data->open_zones--;
+  ctx->is_active = false;
 }
 
 void tracy_gpu_context_collect(struct tracy_data* tracy_data) {
@@ -109,6 +131,17 @@ void tracy_gpu_context_collect(struct tracy_data* tracy_data) {
   }
 
   TracyCZoneC(ctx, RED4, true);
+  if (TracyCIsConnected) {
+    GLint disjoint = 0;
+    glGetIntegerv(GL_GPU_DISJOINT_EXT, &disjoint);
+    if (disjoint) {
+      TracyCMessageL("Tracy GPU timestamp disjoint: capture is incomplete");
+    }
+    TracyCPlotI(
+        "Tracy pending GPU queries",
+        (tracy_data->queue.head + QUERY_QUEUE_LEN - tracy_data->queue.tail) % QUERY_QUEUE_LEN
+    );
+  }
 
   if (tracy_data->queue.tail == tracy_data->queue.head) {
     goto done;
@@ -151,10 +184,10 @@ done:
 }
 
 void tracy_gpu_context_destroy(struct tracy_data* tracy_data) {
-  id_counter--;
   if (tracy_data == NULL) {
     return;
   }
+  id_counter--;
 
   tracy_data->renderer->procs.glDeleteQueriesEXT(QUERY_QUEUE_LEN, tracy_data->queue.queries);
   free(tracy_data);
@@ -162,6 +195,17 @@ void tracy_gpu_context_destroy(struct tracy_data* tracy_data) {
 
 struct tracy_data* tracy_gpu_context_new(struct fx_renderer* renderer) {
   assert(renderer);
+
+  if (!renderer->exts.EXT_disjoint_timer_query) {
+    wlr_log(WLR_ERROR, "Tracy GPU profiling unavailable: GL_EXT_disjoint_timer_query is missing");
+    return NULL;
+  }
+  GLint bits = 0;
+  renderer->procs.glGetQueryivEXT(GL_TIMESTAMP_EXT, GL_QUERY_COUNTER_BITS_EXT, &bits);
+  if (bits == 0) {
+    wlr_log(WLR_ERROR, "Tracy GPU profiling unavailable: timestamp queries have zero counter bits");
+    return NULL;
+  }
 
   struct tracy_data* tracy_data = calloc(1, sizeof(*tracy_data));
   if (tracy_data == NULL) {
@@ -180,10 +224,6 @@ struct tracy_data* tracy_gpu_context_new(struct fx_renderer* renderer) {
   // Get the current GL time
   GLint64 gl_gpu_time;
   renderer->procs.glGetInteger64vEXT(GL_TIMESTAMP_EXT, &gl_gpu_time);
-
-  // Create the query objects
-  GLint bits;
-  renderer->procs.glGetQueryivEXT(GL_TIMESTAMP_EXT, GL_QUERY_COUNTER_BITS_EXT, &bits);
 
   const struct ___tracy_gpu_new_context_data data = {
       .context = tracy_data->context_id,

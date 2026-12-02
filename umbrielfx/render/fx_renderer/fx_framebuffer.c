@@ -1,5 +1,6 @@
 #include "render/egl.h"
 #include "render/fx_renderer/fx_renderer.h"
+#include "render/tracy.h"
 
 #include <drm_fourcc.h>
 #include <stdlib.h>
@@ -150,6 +151,7 @@ void fx_framebuffer_get_or_create_custom(
     struct fx_renderer* renderer, struct wlr_allocator* allocator, int width, int height, uint32_t format,
     struct fx_framebuffer** fx_framebuffer, bool* failed
 ) {
+  TRACY_SCOPE_CPU("framebuffer allocate or reuse");
   if (*failed) {
     return;
   }
@@ -223,6 +225,7 @@ void fx_framebuffer_get_or_create_custom(
 }
 
 struct fx_framebuffer* fx_framebuffer_get_or_create(struct fx_renderer* renderer, struct wlr_buffer* wlr_buffer) {
+  TRACY_SCOPE_CPU("framebuffer import");
   struct wlr_addon* addon = wlr_addon_find(&wlr_buffer->addons, renderer, &buffer_addon_impl);
   if (addon) {
     struct fx_framebuffer* buffer = wl_container_of(addon, buffer, addon);

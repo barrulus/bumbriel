@@ -1,0 +1,104 @@
+# Screen-effect profiling from a TTY
+
+This harness compares **off, pass-through, contrast, and Santi's full vibrance shader** in a dedicated native Umbriel session. It measures the general screen-effect path, including its copy, texture imports, draw, and final output transform. It does not optimize or special-case the pass-through shader.
+
+## Build and run
+
+From this branch's checkout, prepare the build while the desktop is still available:
+
+```sh
+nix develop .#profile --command just profile-screen-build
+```
+
+The profile shell supplies matching Tracy capture/viewer tools and an enabled, on-demand client from the pinned nixpkgs source. The shell also supplies `tracy-csvexport-profile`, a narrowly patched exporter that waits for GPU statistics as well as CPU statistics; the packaged 0.13 exporter can otherwise emit an empty GPU table. No manual install under `~/.local` is needed. The build is optimized, with debug information and frame pointers, Tracy zones, and the harness commands enabled.
+
+**Log out of the graphical session**, switch to a Linux VT with Ctrl+Alt+F3, and log in as your normal user. Merely changing VT leaves the desktop and its clients running. If a display manager starts another compositor at the login screen, stop that display-manager service before running. The runner checks for common competing compositors and refuses to measure from a terminal emulator. It never stops your desktop itself.
+
+```sh
+cd /path/to/this/checkout
+nix develop .#profile --command just profile-screen --output eDP-1 --mode 1920x1080@144
+```
+
+To run the already-built harness without any build work:
+
+```sh
+nix develop .#profile --command python3 tools/profile-screen/run.py --output eDP-1 --mode 1920x1080@144
+```
+
+The native test requires exactly one enabled output and verifies the actual mode. Disconnect extra monitors. By default it requires `Intel` in the renderer name; use `--expect-renderer AMD` or another explicit substring for other hardware. On hybrid hardware, `--ignore-pci 0000:01:00.0` excludes the discrete GPU from this test session if necessary. Use `--render-node /dev/dri/by-path/pci-0000:00:02.0-render` to select Intel explicitly where appropriate. Confirm the recorded renderer before comparing results.
+
+A separate run adds cached blur and window opacity 0.85:
+
+```sh
+nix develop .#profile --command python3 tools/profile-screen/run.py --blur
+```
+
+Default duration is about three minutes, plus capture finalization/export. `--repeats 5 --slides 40` gives longer measurements. Slides must be even so every phase starts from the same workspace. `--results /absolute/new/directory` chooses a destination; existing directories are rejected to prevent overwriting traces.
+
+The process returns to the TTY when finished. Ctrl+C aborts and cleans up its compositor, fixtures, and collector. Super+Escape quits the benchmark compositor if needed. No live desktop configuration is replaced. Its runtime directory and session environment are isolated; it does not publish variables to the user session bus or launch desktop services. Generated test configuration and shader files remain with the results. Start your usual graphical session again when finished.
+
+## Workload and controls
+
+- Two workspaces, each holding two static, opaque Wayland SHM test surfaces. The existing `fractional-client` fixture paints alternating blue/green columns once on configure; it does not continuously render, run terminal commands, or depend on external app content.
+- Dwindle layout, scale 1, fixed 450 ms workspace slides using Santi's curve, with other window animations disabled. No desktop shell, wallpaper service, Xwayland, cursor effects, border shaders, shadows, screen recording, VRR, HDR, or tearing.
+- Direct scanout is disabled in **all** cases so stationary tails cannot change the comparison. Normal workspace transitions already require composition.
+- Four warm-up slides after each selection allow compilation, allocation, and both workspaces to settle. Warm-up and measurement are marked separately in Tracy. Defaults measure 20 slides per phase and three repeats; alternate repeats reverse case order to expose order/thermal effects.
+- A 550 ms interval allows each 450 ms slide to finish. The remaining idle period is intentional. **Long presentation intervals across those pauses are not dropped animation frames.** Inspect the animation's frame zones within each `SLIDE` marker, not the whole-phase mean FPS.
+- The runner connects Tracy before changing measured cases and waits for confirmation from the compositor. Connection failure, failed shader compilation, missing clients, wrong mode/GPU, or incomplete capture fails the run.
+
+Use AC power, keep the same power profile, allow temperature to settle after compiling, and avoid other workloads. The script does not change CPU/GPU governors, clocks, scheduling policy, kernel perf permissions, or system services. A logged-out desktop removes one source of competition; it cannot guarantee a completely idle system. Compare repeated traces and inspect variability.
+
+## What is recorded
+
+`profile-results/<timestamp>/` contains:
+
+- `screen.tracy`: full CPU and GPU event trace; phase and slide messages; existing per-output present-interval and vblank-step plots.
+- `cpu-events.tsv`, `cpu-self-events.tsv`, `gpu-events.tsv`, `messages.tsv`, `plots.tsv`: exports from the matching Tracy tools.
+- `zone-summary.csv`: per-phase count, mean, median, p95, and maximum for each CPU/GPU zone. Warm-up and events crossing phase boundaries are excluded.
+- `phases.json`: before/after compositor CPU ticks, per-DRM-client engine counters (deduplicated across FDs), and output commit counters for every measured phase. These counters are aggregate work, not individual frame latency.
+- `metadata.json`, `outputs.json`, `source.diff`, exact config/shaders, fixture logs, and compositor/capture logs: binary/shader hashes, revision, dirty patch, hardware renderer, colour state, workload, and completion status.
+
+Open the trace after the native test has exited:
+
+```sh
+nix develop .#profile --command tracy profile-results/<timestamp>/screen.tracy
+```
+
+Regenerate exports without rerunning the compositor:
+
+```sh
+nix develop .#profile --command python3 tools/profile-screen/export.py profile-results/<timestamp>
+```
+
+CPU and GPU zone times are **inclusive**: never sum a parent with its children. CPU self-event exports help separate driver/state setup from child calls. GPU timestamps measure command-stream execution, not CPU submission or end-to-end presentation latency. The exported GPU timestamps use Tracy's time mapping; for boundary-sensitive comparisons also inspect the aligned GPU timeline in the viewer. The 144 Hz deadline is about 6.94 ms, but a GPU zone below that threshold alone does not prove a frame reached the next vblank.
+
+## Instrumented stages
+
+Existing zones cover `Output::handleFrame`, dirty layout, animation ticking, output-state build/commit, render-list construction, texture/rect/border/shadow/blur draws, the whole GPU render pass, and submission. Added scopes separate:
+
+| Stage | Domain | What to inspect |
+| --- | --- | --- |
+| Scene output build, workspace scene render, background, damage expansion, output-effects dispatch | CPU | Traversal and damage overhead before draws |
+| Render target setup, framebuffer allocation/reuse/import, scratch acquire/pool lookup/retirement | CPU | Cold allocation vs steady reuse |
+| Texture from buffer, DMA-BUF import, SHM upload | CPU | Driver/import work and texture-view reuse |
+| Capture acquire/clear, capture texture import, workspace effect composite | CPU + GPU | Offscreen workspace/effect work |
+| In-place effect → source copy → source import | CPU + GPU | The extra full-screen intermediate and its view |
+| Effect composite/history → animation texture → effect draw | CPU + GPU | Total effect path vs actual draw; shader history only when used |
+| Effect parameter/uniform upload | CPU | Uniform and program setup |
+| Output transform → output transform draw | CPU + GPU | Final encoded copy or colour conversion |
+| Submit synchronization/flush; implicit synchronization | CPU | Fence setup, flush, or blocking waits |
+| Unfiltered capture | CPU + GPU | Only if a capture consumer requests it; intentionally absent in this workload |
+
+Copy zones include source/destination dimensions, DRM formats, and rectangle counts. GPU zones end before submission flush/fence and collect asynchronously; this instrumentation adds no `glFinish` or synchronous query readback. Scope cleanup balances new zones on early returns. A query-backlog plot exposes collection stalls; ring exhaustion or disjoint timestamps mark the capture incomplete and cause export validation to fail. Detailed queries themselves add overhead, so compare cases in the same instrumented binary and confirm any eventual optimization in an uninstrumented build.
+
+`profile-mark [label]` is available only in Tracy builds. It returns connection status and emits an optional message (maximum 256 bytes); the harness uses it to detect a real collector and delimit phases. System-wide sampling/context-switch data depends on Tracy and kernel permissions; CPU/GPU zones do not require changing perf permissions.
+
+## Validation without leaving the desktop
+
+```sh
+python3 tools/profile-screen/test_profile.py
+nix develop .#profile --command python3 tools/profile-screen/run.py \
+  --smoke-headless --mode 640x360@60 --repeats 1 --slides 2
+```
+
+Headless mode validates startup, all shader cases, Tracy connection, exports, and cleanup. By default it uses software rendering; `--render-node` selects a GPU for driver-path validation. It has no native scanout/vblank timing. Intel headless capture was validated during development. The NVIDIA headless path on the development host left timestamp queries pending and was correctly rejected; it is not a validated measurement path. Its artifacts are explicitly marked `smoke_only`; they must not be reported as hardware benchmark results.
