@@ -79,6 +79,19 @@ def summarize(directory):
     return groups
 
 
+def validate_gpu_zones(groups, phases):
+    for _, _, phase in phases:
+        required = ['fx_render_pass']
+        if not phase.endswith('/off'):
+            required += ['effect draw']
+            if not any((phase, 'gpu', zone) in groups for zone in
+                       ['in-place source copy', 'screen effect direct output']):
+                raise ValueError(f'Missing measured screen-effect path in {phase}')
+        for zone in required:
+            if (phase, 'gpu', zone) not in groups:
+                raise ValueError(f'Missing measured GPU zone {zone!r} in {phase}')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('directory', type=Path)
@@ -94,13 +107,7 @@ def main():
                            stdout=output, stderr=log, check=True, timeout=180)
     groups = summarize(directory)
     phases = phase_intervals(read_rows(directory / 'messages.tsv'))
-    for _, _, phase in phases:
-        required = ['fx_render_pass']
-        if not phase.endswith('/off'):
-            required += ['in-place source copy', 'effect draw']
-        for zone in required:
-            if (phase, 'gpu', zone) not in groups:
-                raise ValueError(f'Missing measured GPU zone {zone!r} in {phase}')
+    validate_gpu_zones(groups, phases)
     print(f'Exported {len(groups)} per-phase zone summaries to {directory}/zone-summary.csv')
     print('Times are inclusive; do not add parent and child zones. GPU phase assignment uses Tracy timestamps.')
 

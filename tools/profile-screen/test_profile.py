@@ -67,6 +67,19 @@ class ProfileTest(unittest.TestCase):
             self.assertIn('1/off,cpu,copy,1,', (root / 'zone-summary.csv').read_text())
             self.assertIn('1/off,gpu,copy,1,', (root / 'zone-summary.csv').read_text())
 
+    def test_gpu_validation_accepts_either_effect_path_but_requires_the_draw(self):
+        phases = [(0, 100, '1/passthrough')]
+        base = {('1/passthrough', 'gpu', name): [1.0]
+                for name in ['fx_render_pass', 'effect draw']}
+        for path in ['in-place source copy', 'screen effect direct output']:
+            groups = {**base, ('1/passthrough', 'gpu', path): [1.0]}
+            export.validate_gpu_zones(groups, phases)
+            del groups[('1/passthrough', 'gpu', 'effect draw')]
+            with self.assertRaisesRegex(ValueError, 'effect draw'):
+                export.validate_gpu_zones(groups, phases)
+        with self.assertRaisesRegex(ValueError, 'screen-effect path'):
+            export.validate_gpu_zones(base, phases)
+
     def test_multiline_tracy_zone_text(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'zones.tsv'

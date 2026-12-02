@@ -1592,6 +1592,17 @@ namespace umbriel {
     return nlohmann::json{{"ok", nullptr}};
   }
 
+  nlohmann::json IpcCommands::screenOutputDirect(Server& server, IpcArgs args) {
+    if (!onOrOff(args)) {
+      return nlohmann::json{{"err", "expected on or off"}};
+    }
+    fx_renderer_direct_screen_output_for_test(server.renderer(), args.front() == "on");
+    for (const auto& output : server.outputs()) {
+      output->scheduleFullFrame();
+    }
+    return nlohmann::json{{"ok", nullptr}};
+  }
+
   nlohmann::json IpcCommands::blurCompositeSplit(Server& server, IpcArgs args) {
     if (!onOrOff(args)) {
       return nlohmann::json{{"err", "expected on or off"}};
@@ -1732,6 +1743,8 @@ namespace umbriel {
        IpcCommandGroup::Harness, true, &IpcCommands::swipeForTest, nullptr},
       {"animation-capture-fail", "<on|off>", "inject animation capture failure (harness only)",
        IpcCommandGroup::Harness, true, &IpcCommands::animationCaptureFail, nullptr},
+      {"screen-output-direct", "<on|off>", "toggle direct SDR screen output and wait for a frame (harness only)",
+       IpcCommandGroup::Harness, true, &IpcCommands::screenOutputDirect, nullptr, 35},
       {"blur-composite-split", "<on|off>",
        "composite backdrop blur through an effect buffer and wait until every output has drawn it (harness only)",
        IpcCommandGroup::Harness, true, &IpcCommands::blurCompositeSplit, nullptr, 35},

@@ -609,7 +609,9 @@ out:
     fx_framebuffer_release_effect_capture(pass->output_buffer);
   }
   if (pass->output_buffers != NULL && pass->offscreen_composition) {
-    pass->output_buffers->sdr_composition_valid = ok;
+    // The retained texture is pre-effect after direct output. Force a complete
+    // rebuild next frame so it cannot be mistaken for the final composition.
+    pass->output_buffers->sdr_composition_valid = ok && !pass->direct_screen_output;
   } else if (pass->output_buffers != NULL) {
     if (ok) {
       pass->output_buffers->blend_valid = true;
@@ -1601,6 +1603,86 @@ void fx_render_pass_end_effect(struct fx_gles_render_pass* pass, const struct fx
   source_box.y -= capture_box.y;
   effect_composite(pass, &drawn, texture, &source_box);
   wlr_texture_destroy(texture);
+}
+
+// A full-frame encoded SDR screen effect can read the composition texture
+// directly while writing a distinct output buffer. The ordinary path remains
+// necessary for partial damage, transformed colour, feedback and capture work.
+bool fx_render_pass_screen_to_output(struct fx_gles_render_pass* pass, const struct fx_effect_composite* composite) {
+  struct fx_renderer* renderer = pass->buffer->renderer;
+  if (renderer->direct_screen_output) {
+    TRACY_SCOPE_CPU("screen output eligibility");
+    TRACY_FN(TracyCZoneCtx ctx = scope_cpu;)
+    TRACY_ZONE_TEXT_f(
+        "offscreen=%d color=%d same=%d depths=%u/%u/%u capture=%d role=%u previous=%d padding=%d",
+        pass->offscreen_composition, pass->has_color_transform, pass->buffer == pass->output_buffer,
+        pass->animation_depth, pass->isolation_depth, pass->group_depth, pass->effect_capture_saved, composite->role,
+        composite->shader->previous_tex, pixman_region32_not_empty(&pass->blur_padding_region)
+    );
+    TRACY_ZONE_TEXT_f(
+        "formats=%08x/%08x box=%d,%d,%d,%d source=%dx%d output=%dx%d", pass->buffer->drm_format,
+        pass->output_buffer->drm_format, composite->box.x, composite->box.y, composite->box.width,
+        composite->box.height, pass->buffer->buffer->width, pass->buffer->buffer->height,
+        pass->output_buffer->buffer->width, pass->output_buffer->buffer->height
+    );
+  }
+  if (!renderer->direct_screen_output
+      || renderer->fail_target_copies_for_test
+      || !pass->offscreen_composition
+      || pass->has_color_transform
+      || pass->buffer == pass->output_buffer
+      || pass->direct_screen_output
+      || pass->animation_depth != 0
+      || pass->isolation_depth != 0
+      || pass->group_depth != 0
+      || pass->effect_capture_saved
+      || composite->role != 0
+      || composite->shader->previous_tex >= 0
+      || pixman_region32_not_empty(&pass->blur_padding_region)) {
+    return false;
+  }
+  // The final opaque output discards alpha on both paths. The SDR source
+  // may carry alpha; exclude 10-bit/FP16 intermediates whose rounding differs.
+  uint32_t source_format = pass->buffer->drm_format;
+  uint32_t output_format = pass->output_buffer->drm_format;
+  if ((source_format != DRM_FORMAT_XRGB8888
+       && source_format != DRM_FORMAT_XBGR8888
+       && source_format != DRM_FORMAT_ARGB8888
+       && source_format != DRM_FORMAT_ABGR8888)
+      || (output_format != DRM_FORMAT_XRGB8888 && output_format != DRM_FORMAT_XBGR8888)) {
+    return false;
+  }
+  int width = pass->output_buffer->buffer->width, height = pass->output_buffer->buffer->height;
+  const pixman_box32_t whole = {0, 0, width, height};
+  if (pass->buffer->buffer->width != width
+      || pass->buffer->buffer->height != height
+      || composite->box.x != 0
+      || composite->box.y != 0
+      || composite->box.width != width
+      || composite->box.height != height
+      || (composite->output_clip != NULL
+          && pixman_region32_contains_rectangle(composite->output_clip, &whole) != PIXMAN_REGION_IN)) {
+    return false;
+  }
+  struct wlr_texture* texture = fx_texture_from_buffer(&renderer->wlr_renderer, pass->buffer->buffer);
+  if (texture == NULL) {
+    return false;
+  }
+  if (fx_get_texture(texture)->target != GL_TEXTURE_2D) {
+    wlr_texture_destroy(texture);
+    return false;
+  }
+  TRACY_SCOPE_BOTH(renderer, "screen effect direct output");
+  pass->buffer = pass->output_buffer;
+  pass->direct_screen_output = true;
+  fx_framebuffer_bind(pass->buffer);
+  glViewport(0, 0, width, height);
+  struct fx_effect_composite direct = *composite;
+  direct.expand = 0;
+  direct.replace = true;
+  effect_composite(pass, &direct, texture, &direct.box);
+  wlr_texture_destroy(texture);
+  return true;
 }
 
 void fx_render_pass_effect_in_place(struct fx_gles_render_pass* pass, const struct fx_effect_composite* composite) {
@@ -3874,6 +3956,10 @@ void fx_render_pass_release_shadow_caster(struct fx_gles_render_pass* pass, stru
 
 void fx_renderer_fail_effect_capture_for_test(struct wlr_renderer* renderer, bool fail) {
   fx_get_renderer(renderer)->fail_effect_capture_for_test = fail;
+}
+
+void fx_renderer_direct_screen_output_for_test(struct wlr_renderer* renderer, bool enabled) {
+  fx_get_renderer(renderer)->direct_screen_output = enabled;
 }
 
 void fx_renderer_split_blur_composite_for_test(struct wlr_renderer* renderer, bool split) {

@@ -711,12 +711,13 @@ namespace umbriel {
       beginFrameWait(connection, FrameWait::Drawn, IpcCommands::clockAdvance(*m_server, *args).dump());
       return std::nullopt;
     }
-    if (cmd == "blur-composite-split") {
+    if (cmd == "blur-composite-split" || cmd == "screen-output-direct") {
       const auto args = requestArgs(req);
       if (!args) {
         return R"({"err":"malformed request"})";
       }
-      nlohmann::json reply = IpcCommands::blurCompositeSplit(*m_server, *args);
+      nlohmann::json reply = cmd == "screen-output-direct" ? IpcCommands::screenOutputDirect(*m_server, *args)
+                                                           : IpcCommands::blurCompositeSplit(*m_server, *args);
       if (reply.contains("err")) {
         return reply.dump();
       }

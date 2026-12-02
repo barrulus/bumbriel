@@ -309,6 +309,7 @@ struct fx_renderer {
   // Opt-in profiling experiment; retain the completed full-resolution blur.
   bool cache_full_blur;
   bool split_blur_interior;
+  bool direct_screen_output;
   struct fx_renderer_stats stats;
   struct fx_effect_shader* animation_shadow_horizontal;
   struct fx_effect_shader* animation_shadow_vertical;

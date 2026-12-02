@@ -167,6 +167,8 @@ def main():
                                 help='Independent blur/opacity controls (default: baseline)')
     workload_group.add_argument('--blur', action='store_true',
                                 help='Legacy alias for --workload combined (blur AND 0.85 opacity)')
+    parser.add_argument('--direct-screen-output', action='store_true',
+                        help='Experiment: draw eligible SDR screen effects straight to output')
     parser.add_argument('--blur-interior', action='store_true',
                         help='Experiment: simplify cached blur interiors; requires --full-blur-cache')
     parser.add_argument('--full-blur-cache', action='store_true', help='Experiment: cache the final blur upsample')
@@ -208,6 +210,8 @@ def main():
                          'NOTIFY_SOCKET', 'SYSTEMD_EXEC_PID', 'INVOCATION_ID'}}
     env.update(XDG_RUNTIME_DIR=str(runtime), XDG_CACHE_HOME=str(results / 'cache'),
                XDG_CONFIG_HOME=str(results / 'config'), XDG_STATE_HOME=str(results / 'state'), TRACY_PORT='8086')
+    if args.direct_screen_output:
+        env['UMBRIEL_EXPERIMENT_DIRECT_SCREEN_OUTPUT'] = '1'
     if args.blur_interior:
         env['UMBRIEL_EXPERIMENT_BLUR_INTERIOR'] = '1'
     if args.full_blur_cache:
@@ -226,7 +230,7 @@ def main():
     if validation.returncode:
         raise RuntimeError(f'Invalid benchmark configuration; see {results}/validation.log')
     metadata = {'git_revision': subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip(),
-                'blur_interior': args.blur_interior, 'full_blur_cache': args.full_blur_cache,
+                'direct_screen_output': args.direct_screen_output, 'blur_interior': args.blur_interior, 'full_blur_cache': args.full_blur_cache,
                 'workload': workload, 'blur_enabled': WORKLOADS[workload][0],
                 'window_opacity': WORKLOADS[workload][1],
                 'kernel': os.uname().release, 'argv': sys.argv, 'smoke_only': args.smoke_headless,

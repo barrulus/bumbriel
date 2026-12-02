@@ -622,6 +622,8 @@ struct wlr_renderer* fx_renderer_create_egl(struct wlr_egl* egl) {
   renderer->cache_full_blur = cache_full_blur != NULL && strcmp(cache_full_blur, "1") == 0;
   const char* split_blur_interior = getenv("UMBRIEL_EXPERIMENT_BLUR_INTERIOR");
   renderer->split_blur_interior = split_blur_interior != NULL && strcmp(split_blur_interior, "1") == 0;
+  const char* direct_screen_output = getenv("UMBRIEL_EXPERIMENT_DIRECT_SCREEN_OUTPUT");
+  renderer->direct_screen_output = direct_screen_output != NULL && strcmp(direct_screen_output, "1") == 0;
   wlr_renderer_init(&renderer->wlr_renderer, &renderer_impl, WLR_BUFFER_CAP_DMABUF);
   renderer->wlr_renderer.color_encodings = 0;
   renderer->wlr_renderer.features.input_color_transform = true;

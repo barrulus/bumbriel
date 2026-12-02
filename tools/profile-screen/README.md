@@ -150,3 +150,18 @@ Compare full-resolution caching alone with caching plus the interior split, in b
 ```
 
 Metadata records `blur_interior`; Tracy records `Blur Interior Split Used` and separate `blur cached interior` / `blur cached edges` zones. This introduces an extra draw for each eligible blur, so measure the CPU and GPU tradeoff before enabling it by default. The renderer flag is `UMBRIEL_EXPERIMENT_BLUR_INTERIOR=1`; image checks should also enable the full-blur cache. The optimized blur comparison covers fractional output scale and large radii as well as fades, masks, colour controls, overview and translated workspace captures.
+
+## Experiment 3: direct SDR screen output
+
+`--direct-screen-output` lets a full-frame screen effect read the existing encoded SDR composition texture and write straight into the distinct output buffer. This removes both the in-place source copy and the final encoded output copy. It does not fuse arbitrary colour conversion into user shaders. HDR/colour transforms, 10-bit/alpha output formats, partial damage, feedback history, active cursor effects, saved unfiltered captures, and blur-padding restoration retain the original path. Software cursors and debug overlays continue drawing after the screen effect into the final target.
+
+The pre-effect composition is invalidated after a direct frame, forcing a full rebuild when it is next used. This protects damage/capture correctness but is a tradeoff to evaluate on workloads with small updates. No new texture is allocated. The flag is independent of the two blur experiments; the four-run comparison below holds both earlier improvements enabled:
+
+```sh
+~/umbriel-harness --workload combined --full-blur-cache --blur-interior
+~/umbriel-harness --workload combined --full-blur-cache --blur-interior --direct-screen-output
+~/umbriel-harness --workload combined --full-blur-cache --blur-interior --direct-screen-output
+~/umbriel-harness --workload combined --full-blur-cache --blur-interior
+```
+
+Metadata records `direct_screen_output`. Eligible frames have a `screen effect direct output` GPU zone instead of `in-place source copy` and `output transform draw`; fallback remains valid and must be checked when interpreting results. The environment flag is `UMBRIEL_EXPERIMENT_DIRECT_SCREEN_OUTPUT=1`. Harness-only `screen-output-direct on|off` toggles it, damages all outputs and waits for a drawn frame, allowing exact frozen-time image comparisons in `effect/screen_direct_output`.

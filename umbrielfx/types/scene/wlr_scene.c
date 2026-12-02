@@ -5477,7 +5477,7 @@ static bool output_effects_active(const struct scene_output_effects* effects) {
 static void render_output_effect(
     struct fx_effect_shader* shader, const struct fx_animation_parameters* parameters,
     struct fx_animation_history* history, const struct wlr_box* logical_box, const float* pointer,
-    const struct fx_cursor_path* pointer_path, const struct render_data* data
+    const struct fx_cursor_path* pointer_path, const struct render_data* data, bool allow_direct_output
 ) {
   struct fx_gles_render_pass* pass = fx_get_render_pass(data->render_pass);
   if (shader == NULL || shader->renderer != pass->buffer->renderer) {
@@ -5504,7 +5504,9 @@ static void render_output_effect(
       .pointer = pointer,
       .pointer_path = pointer_path,
   };
-  fx_render_pass_effect_in_place(pass, &composite);
+  if (!allow_direct_output || !fx_render_pass_screen_to_output(pass, &composite)) {
+    fx_render_pass_effect_in_place(pass, &composite);
+  }
 }
 
 // The screen slot, then the cursor slot over its result.
@@ -5515,7 +5517,8 @@ static void render_output_effects(struct scene_output_effects* effects, const st
   }
   const struct wlr_box whole = {.width = data->logical.width, .height = data->logical.height};
   render_output_effect(
-      effects->screen, &effects->screen_parameters, &effects->screen_history, &whole, NULL, NULL, data
+      effects->screen, &effects->screen_parameters, &effects->screen_history, &whole, NULL, NULL, data,
+      !data->effect_capture && (effects->cursor == NULL || !effects->pointer_visible)
   );
   if (effects->cursor == NULL || !effects->pointer_visible) {
     return;
@@ -5541,7 +5544,7 @@ static void render_output_effects(struct scene_output_effects* effects, const st
       }
     }
   }
-  render_output_effect(effects->cursor, &parameters, &effects->cursor_history, &box, pointer, &path, data);
+  render_output_effect(effects->cursor, &parameters, &effects->cursor_history, &box, pointer, &path, data, false);
 }
 
 void wlr_scene_output_damage_whole_for_test(struct wlr_scene_output* scene_output) {
