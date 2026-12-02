@@ -219,6 +219,7 @@ bool fx_offscreen_buffers_age_optimized_blur(
 
 static void clear_effect_buffers(struct fx_offscreen_buffers* fbos) {
   fbos->sdr_composition_valid = false;
+  fbos->sdr_composition_pre_effect = false;
   drop_framebuffer(&fbos->sdr_composition_buffer);
   fx_scratch_clear(fbos);
   drop_framebuffer(&fbos->optimized_blur_buffer);
@@ -298,6 +299,7 @@ void fx_offscreen_buffers_invalidate_blend(struct wlr_output* output) {
   struct fx_offscreen_buffers* fbos = wl_container_of(addon, fbos, addon);
   fbos->blend_valid = false;
   fbos->sdr_composition_valid = false;
+  fbos->sdr_composition_pre_effect = false;
   fbos->sdr_capture_generation = 0;
 }
 

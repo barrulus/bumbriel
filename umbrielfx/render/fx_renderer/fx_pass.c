@@ -610,8 +610,14 @@ out:
   }
   if (pass->output_buffers != NULL && pass->offscreen_composition) {
     // The retained texture is pre-effect after direct output. Force a complete
-    // rebuild next frame so it cannot be mistaken for the final composition.
-    pass->output_buffers->sdr_composition_valid = ok && !pass->direct_screen_output;
+    // rebuild on the next pixel change; callback-only frames retain this state.
+    const pixman_box32_t whole = {0, 0, pass->output_buffer->buffer->width, pass->output_buffer->buffer->height};
+    const bool fully_updated = pixman_region32_contains_rectangle(&pass->updated_region, &whole) == PIXMAN_REGION_IN;
+    pass->output_buffers->sdr_composition_valid =
+        ok && !pass->direct_screen_output && (!pass->retained_pre_effect || fully_updated);
+    pass->output_buffers->sdr_composition_pre_effect = ok
+        && (pass->direct_screen_output
+            || (pass->retained_pre_effect && !pixman_region32_not_empty(&pass->updated_region)));
   } else if (pass->output_buffers != NULL) {
     if (ok) {
       pass->output_buffers->blend_valid = true;
@@ -4091,11 +4097,12 @@ struct fx_gles_render_pass* fx_begin_buffer_pass(
         ? DRM_FORMAT_ABGR16161616F
         : DRM_FORMAT_ABGR8888;
     struct fx_framebuffer** composition = &output_buffers->sdr_composition_buffer;
-    pass->needs_full_damage = !output_buffers->sdr_composition_valid
-        || *composition == NULL
-        || (*composition)->buffer->width != wlr_buffer->width
-        || (*composition)->buffer->height != wlr_buffer->height
-        || (*composition)->drm_format != format;
+    const bool same_storage = *composition != NULL
+        && (*composition)->buffer->width == wlr_buffer->width
+        && (*composition)->buffer->height == wlr_buffer->height
+        && (*composition)->drm_format == format;
+    pass->retained_pre_effect = same_storage && output_buffers->sdr_composition_pre_effect;
+    pass->needs_full_damage = !output_buffers->sdr_composition_valid || !same_storage;
 
     if (pass->needs_full_damage) {
       output_buffers->sdr_composition_valid = false;

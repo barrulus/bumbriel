@@ -48,6 +48,7 @@ struct fx_offscreen_buffers {
   // Encoded SDR composition shared by blur frames.
   struct fx_framebuffer* sdr_composition_buffer;
   bool sdr_composition_valid;
+  bool sdr_composition_pre_effect;
 
   // Linear-light composition target shared by the output swapchain
   struct fx_framebuffer* blend_buffer;

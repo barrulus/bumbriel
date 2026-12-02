@@ -7481,6 +7481,14 @@ static bool scene_output_build_state(
     pixman_region32_init(&original_damage);
     pixman_region32_copy(&original_damage, &render_data.damage);
   }
+  // A callback-only commit need not reconstruct the pre-screen-effect cache.
+  // No output pixels change; retain its invalid-for-composition state until a
+  // genuinely damaged frame can rebuild it. Fresh/resized storage still clears.
+  if (fx_pass->retained_pre_effect
+      && !pixman_region32_not_empty(&render_data.damage)
+      && debug_damage != WLR_SCENE_DEBUG_DAMAGE_HIGHLIGHT) {
+    fx_pass->needs_full_damage = false;
+  }
   if (fx_pass->needs_full_damage) {
     pixman_region32_t full_damage;
     pixman_region32_init_rect(&full_damage, 0, 0, buffer->width, buffer->height);

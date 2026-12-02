@@ -32,6 +32,7 @@ struct fx_gles_render_pass {
   bool offscreen_composition;
   // The final screen effect consumed the SDR composition directly into output.
   bool direct_screen_output;
+  bool retained_pre_effect;
   struct wlr_color_transform* color_transform;
   struct fx_offscreen_buffers* output_buffers;
   float output_matrix[9];
