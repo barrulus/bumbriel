@@ -110,8 +110,8 @@ namespace umbriel {
           selected = *value;
           addEffectReference(
               context.effectReferences, path, {*value, node.source()}, kind, false, [&selected] { selected.clear(); },
-              kind == EffectKind::Animation ? EffectReferenceConstraint::PresetOnly
-                                            : EffectReferenceConstraint::PresetOrPool
+              (kind == EffectKind::Animation || kind == EffectKind::Frame) ? EffectReferenceConstraint::PresetOnly
+                                                                           : EffectReferenceConstraint::PresetOrPool
           );
         },
         [member](const T& defaults) { return nlohmann::ordered_json(defaults.*member); }

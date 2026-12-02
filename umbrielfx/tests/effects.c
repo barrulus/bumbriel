@@ -17,6 +17,7 @@ static const char* const kSources[] = {
         "vec4 border(vec2 uv) { return vec4(umbriel_border_distance(uv) < 0.0 ? 1.0 : 0.0, 0.0, 0.0, 1.0); }",
     [FX_EFFECT_WINDOW] = "vec4 window(vec2 uv) { return umbriel_sample(uv).bgra; }",
     [FX_EFFECT_SCREEN] = "vec4 screen(vec2 uv) { return umbriel_sample(uv) * 0.5; }",
+    [FX_EFFECT_FRAME] = "vec4 frame(vec2 uv) { return vec4(0.0, 1.0, 0.0, 1.0); }",
     [FX_EFFECT_CURSOR] = "vec4 cursor(vec2 uv) { return vec4(umbriel_pointer, 0.0, 1.0); }",
 };
 

@@ -103,6 +103,9 @@ namespace umbriel {
     if (text == "animation") {
       return EffectKind::Animation;
     }
+    if (text == "frame") {
+      return EffectKind::Frame;
+    }
     if (text == "border") {
       return EffectKind::Border;
     }
@@ -122,6 +125,8 @@ namespace umbriel {
     switch (kind) {
     case EffectKind::Animation:
       return "animation";
+    case EffectKind::Frame:
+      return "frame";
     case EffectKind::Border:
       return "border";
     case EffectKind::Window:

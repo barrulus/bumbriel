@@ -492,6 +492,8 @@ namespace umbriel {
     std::optional<bool> defaultFocused;
     std::optional<bool> defaultPinned;
     std::optional<bool> focusOnActivate;
+    // Client fullscreen requests keep the normal window geometry; compositor fullscreen actions remain unchanged.
+    std::optional<bool> windowedFullscreen;
     // Lets a modal dialog hang on its parent's frame (true, the default) or opens it as an ordinary window (false).
     std::optional<bool> attachToParent;
     std::optional<bool> confinePointer;
@@ -528,6 +530,7 @@ namespace umbriel {
     std::optional<int> cornerRadius;
     std::optional<bool> shadow;
     // Override [effects] border and window for windows this rule matches; "off" disables the default.
+    std::optional<std::string> frameEffect;
     std::optional<std::string> borderEffect;
     std::optional<bool> borderUnfocused;
     std::optional<std::string> windowEffect;
@@ -574,6 +577,7 @@ namespace umbriel {
           && defaultFocused == other.defaultFocused
           && defaultPinned == other.defaultPinned
           && focusOnActivate == other.focusOnActivate
+          && windowedFullscreen == other.windowedFullscreen
           && attachToParent == other.attachToParent
           && confinePointer == other.confinePointer
           && touchpadScrollFactor == other.touchpadScrollFactor
@@ -598,6 +602,7 @@ namespace umbriel {
           && outerBorderWidth == other.outerBorderWidth
           && cornerRadius == other.cornerRadius
           && shadow == other.shadow
+          && frameEffect == other.frameEffect
           && borderEffect == other.borderEffect
           && borderUnfocused == other.borderUnfocused
           && windowEffect == other.windowEffect
@@ -629,6 +634,7 @@ namespace umbriel {
     std::optional<bool> defaultFocused;
     std::optional<bool> defaultPinned;
     std::optional<bool> focusOnActivate;
+    std::optional<bool> windowedFullscreen;
     std::optional<bool> attachToParent;
     std::optional<bool> confinePointer;
     std::optional<double> touchpadScrollFactor;
@@ -653,6 +659,7 @@ namespace umbriel {
     std::optional<int> outerBorderWidth;
     std::optional<int> cornerRadius;
     std::optional<bool> shadow;
+    std::optional<std::string> frameEffect;
     std::optional<std::string> borderEffect;
     std::optional<bool> borderUnfocused;
     std::optional<std::string> windowEffect;
@@ -1033,6 +1040,8 @@ namespace umbriel {
           return {&layers.effect, layers.enabled};
         case AnimationEvent::Window:
         case AnimationEvent::Overlay:
+        case AnimationEvent::Curvature:
+        case AnimationEvent::Frame:
         case AnimationEvent::BorderEffect:
         case AnimationEvent::WindowsResize:
         case AnimationEvent::Drag:

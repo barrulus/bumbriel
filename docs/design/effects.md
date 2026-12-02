@@ -38,24 +38,28 @@ The built-in fade and drag deformation retain their existing preparation and ani
 
 ## Attachment
 
-Every node carries up to 14 slots ([`effect.h`](../../umbrielfx/include/umbrielfx/render/effect.h)). Descendant slots compose before ancestor slots; on one node, slots compose in index order. Slots 0-2 and 13 are persistent; the rest are transient, including drag. The class follows the slot, not whether its program reads time.
+Every node carries up to 16 slots ([`effect.h`](../../umbrielfx/include/umbrielfx/render/effect.h)). Descendant slots compose before ancestor slots; on one node, slots compose in index order. Slots 0-4 are persistent; the rest are transient, including drag. The class follows the slot, not whether its program reads time.
 
-| Index | Slot          | Node                                                                          | Class      | Mode              |
-| ----- | ------------- | ----------------------------------------------------------------------------- | ---------- | ----------------- |
-| 0     | window        | toplevel surface tree node, and its counterpart in the isolated capture scene | persistent | in place          |
-| 1     | overlay       | as window                                                                     | persistent | in place          |
-| 2     | border effect | view border tree                                                              | persistent | capture, `expand` |
-| 3     | border        | view border tree                                                              | transient  | capture           |
-| 4     | dim unfocused | view content tree                                                             | transient  | capture           |
-| 5     | windows_move  | view content tree                                                             | transient  | capture           |
-| 6     | drag          | view content tree                                                             | transient  | capture, `expand` |
-| 7     | windows_in    | view content tree                                                             | transient  | capture           |
-| 8     | windows_out   | close snapshot root                                                           | transient  | capture           |
-| 9     | scratchpad    | view content tree and backdrop targets                                        | transient  | capture           |
-| 10    | layers        | layer tree or its close snapshot                                              | transient  | capture           |
-| 11    | workspaces    | output workspace view root                                                    | transient  | capture           |
-| 12    | overview      | per-output overview tree                                                      | transient  | capture           |
-| 13    | curvature     | view content tree and overview card                                           | persistent | capture           |
+| Index | Slot           | Node                                                                          | Class      | Mode              |
+| ----- | -------------- | ----------------------------------------------------------------------------- | ---------- | ----------------- |
+| 0     | window         | toplevel surface tree node, and its counterpart in the isolated capture scene | persistent | in place          |
+| 1     | overlay        | as window                                                                     | persistent | in place          |
+| 2     | border effect  | view border tree                                                              | persistent | capture, `expand` |
+| 3     | curvature      | view content tree and overview card                                           | persistent | capture           |
+| 4     | frame          | view content tree and overview card                                           | persistent | capture           |
+| 5     | border         | view border tree                                                              | transient  | capture           |
+| 6     | dim unfocused  | view content tree                                                             | transient  | capture           |
+| 7     | windows_move   | view content tree                                                             | transient  | capture           |
+| 8     | windows_resize | client surface tree                                                           | transient  | capture           |
+| 9     | drag           | view content tree                                                             | transient  | capture, `expand` |
+| 10    | windows_in     | view content tree                                                             | transient  | capture           |
+| 11    | windows_out    | close snapshot root                                                           | transient  | capture           |
+| 12    | scratchpad     | view content tree and backdrop targets                                        | transient  | capture           |
+| 13    | layers         | layer tree or its close snapshot                                              | transient  | capture           |
+| 14    | workspaces     | output workspace view root                                                    | transient  | capture           |
+| 15    | overview       | per-output overview tree                                                      | transient  | capture           |
+
+The frame selector is a preset-only name resolved from `effects.frame` and `frame_effect` window rules. It has no focus or urgency gate. `ViewEffects` derives both contours from the actual border node, including overview scaling and title-bar extension, and uses the same curvature domain as the glass. The frame shader kind clips material to the geometric band; its inner distance uses a finite-difference gradient correction. Curvature and casing precede movement, drag and lifecycle slots so those compose the entire decorated window. Frame ledger owners use the border node's addons address, distinct from the border effect owner.
 
 An overview card carries the view's slots, except drag, on its tree, border, and surface tree, which holds every mirrored surface buffer as the view's surface tree holds its surfaces.
 

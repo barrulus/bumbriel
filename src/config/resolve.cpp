@@ -388,6 +388,9 @@ namespace umbriel {
       if (rule.focusOnActivate) {
         resolved.focusOnActivate = rule.focusOnActivate;
       }
+      if (rule.windowedFullscreen) {
+        resolved.windowedFullscreen = rule.windowedFullscreen;
+      }
       if (rule.attachToParent) {
         resolved.attachToParent = rule.attachToParent;
       }
@@ -444,6 +447,9 @@ namespace umbriel {
       }
       if (rule.shadow) {
         resolved.shadow = rule.shadow;
+      }
+      if (rule.frameEffect) {
+        resolved.frameEffect = rule.frameEffect;
       }
       if (rule.borderEffect) {
         resolved.borderEffect = rule.borderEffect;

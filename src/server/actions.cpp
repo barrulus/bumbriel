@@ -1301,6 +1301,14 @@ namespace umbriel {
       return true;
     }
 
+    bool actionToggleWindowedFullscreen(Server& server, const Keybind& /*bind*/, std::string* /*error*/) {
+      if (View* view = placementTarget(server, {}, FocusSource::Layout).value_or(nullptr);
+          view != nullptr && view->mapped()) {
+        view->toggleWindowedFullscreen();
+      }
+      return true;
+    }
+
     bool actionToggleFloating(Server& server, const Keybind& bind, std::string* error) {
       if (const std::string_view id = windowIdArg(bind); !id.empty()) {
         const auto target = placementTarget(server, id);
@@ -2282,6 +2290,7 @@ namespace umbriel {
         &actionToggleMaximize,
         &actionToggleMaximizeToEdges,
         &actionToggleFullscreen,
+        &actionToggleWindowedFullscreen,
         &actionToggleFloating,
         &actionCurvature<false>,
         &actionCurvature<true>,

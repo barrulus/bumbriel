@@ -558,18 +558,24 @@ namespace umbriel {
     wlr_scene_node* node = wlr_scene_node_at_excluding(
         &m_server.scene()->tree.node, lx, ly, sx, sy, carried != nullptr ? &carried->sceneTree()->node : nullptr
     );
-    if (node == nullptr || node->type != WLR_SCENE_NODE_BUFFER) {
+    if (node == nullptr) {
       return nullptr;
     }
-
-    wlr_scene_buffer* sceneBuffer = wlr_scene_buffer_from_node(node);
-    wlr_scene_surface* sceneSurface = wlr_scene_surface_try_from_buffer(sceneBuffer);
-    if (sceneSurface == nullptr) {
+    *surface = nullptr;
+    wlr_scene_tree* tree = nullptr;
+    if (node->type == WLR_SCENE_NODE_TREE) {
+      // A frame effect owns the casing band, but has no client surface.
+      tree = wlr_scene_tree_from_node(node);
+    } else if (node->type == WLR_SCENE_NODE_BUFFER) {
+      auto* sceneSurface = wlr_scene_surface_try_from_buffer(wlr_scene_buffer_from_node(node));
+      if (sceneSurface == nullptr) {
+        return nullptr;
+      }
+      *surface = sceneSurface->surface;
+      tree = node->parent;
+    } else {
       return nullptr;
     }
-
-    *surface = sceneSurface->surface;
-    wlr_scene_tree* tree = node->parent;
     SceneNode* sceneNode = nullptr;
     while (tree != nullptr && (sceneNode = sceneNodeFrom(tree->node.data)) == nullptr) {
       tree = tree->node.parent;

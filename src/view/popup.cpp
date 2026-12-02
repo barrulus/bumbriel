@@ -2,6 +2,7 @@
 
 #include "layer/layer_surface.h"
 #include "output/output.h"
+#include "scene/effect_registry.h"
 #include "scene/node.h"
 #include "view/view.h"
 #include "wlr.h"
@@ -24,7 +25,7 @@ namespace umbriel {
       m_flatTree->node.data = sceneNodeData(owner);
       parentTree = m_flatTree;
       m_flatDestroy.notify = [](wl_listener* listener, void*) {
-        Popup* self = wl_container_of(listener, self, m_flatDestroy);
+        Popup* self = wl_container_of(listener, self, m_flatDestroy); // NOLINT(modernize-use-auto)
         wl_list_remove(&self->m_flatDestroy.link);
         self->m_flatTree = nullptr;
       };
@@ -37,7 +38,7 @@ namespace umbriel {
     }
 
     m_ackConfigure.notify = [](wl_listener* listener, void* data) {
-      Popup* self = wl_container_of(listener, self, m_ackConfigure);
+      Popup* self = wl_container_of(listener, self, m_ackConfigure); // NOLINT(modernize-use-auto)
       const auto* configure = static_cast<wlr_xdg_surface_configure*>(data);
       auto rules = configure->popup_configure->rules;
       rules.size = {0, 0};
@@ -122,7 +123,11 @@ namespace umbriel {
     double y = m_anchorY;
     const double sourceX = x, sourceY = y;
     fx_curvature_to_display(&m_view->curvature(), &x, &y);
-    const bool curved = m_view->curvatureActive();
+    // Keep popup pixels above the casing, including when the glass is flat.
+    const bool framed = m_view->decorated()
+        && !m_view->scheduledFullscreen()
+        && effectRegistry().preset(m_view->effects().frameName(), EffectKind::Frame) != nullptr;
+    const bool curved = m_view->curvatureActive() || framed;
     wlr_scene_tree* parent = curved ? m_view->sceneTree() : root;
     if (m_flatTree->node.parent != parent) {
       wlr_scene_node_reparent(&m_flatTree->node, parent);
