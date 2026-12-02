@@ -24,7 +24,7 @@ result
 result-*
 /TODO.md
 /pr-*.md
-/.github/workflows/scripts/__pycache__
+/ci-results/
 
 # Docs formatter dependencies
 /tools/remark/node_modules/

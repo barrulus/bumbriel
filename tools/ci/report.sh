@@ -3,7 +3,12 @@ set -euo pipefail
 mode=${1:-debug}
 mkdir -p ci-results
 # Runtime directories contain sockets and FIFOs. Archive only diagnostic files.
-find /tmp -maxdepth 2 -type f -path '/tmp/umv.*/*' -print0 > ci-results/harness-files.list
+shopt -s nullglob
+runtime_dirs=(/tmp/umv.*)
+: > ci-results/harness-files.list
+if ((${#runtime_dirs[@]})); then
+  find "${runtime_dirs[@]}" -maxdepth 1 -type f -print0 > ci-results/harness-files.list
+fi
 if [[ -s ci-results/harness-files.list ]]; then
   tar --null --files-from=ci-results/harness-files.list -czf ci-results/harness-failures.tar.gz
 fi
