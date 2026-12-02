@@ -27,6 +27,7 @@ pkgs.mkShell {
     llvmPackages_22.clang-tools
     llvmPackages_22.libclang
     gnugrep
+    ripgrep
     gnused
     findutils
     gdb
