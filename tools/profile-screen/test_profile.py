@@ -24,6 +24,15 @@ suite = load('validation_suite')
 
 
 class ProfileTest(unittest.TestCase):
+    def test_workspace_endpoint_detects_input_interference(self):
+        record = {'phase': '1/vibrance',
+                  'outputs_before': [{'name': 'eDP-1', 'active_workspace': 'eDP-1:2'}],
+                  'outputs_after': [{'name': 'eDP-1', 'active_workspace': 'eDP-1:2'}]}
+        native.validate_workspace_endpoints(record)
+        record['outputs_after'][0]['active_workspace'] = 'eDP-1:1'
+        with self.assertRaisesRegex(ValueError, 'input interference'):
+            native.validate_workspace_endpoints(record)
+
     def test_partial_suite_keeps_retention_enabled(self):
         plan = suite.build_plan(partial=True)
         self.assertEqual(len(plan), 8)

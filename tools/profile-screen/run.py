@@ -361,6 +361,8 @@ def main():
                     records[-1]['presentation'] = ipc(path, 'presentation-samples', args=['stop'])
                 (results / 'markers.json').write_text(json.dumps(markers, indent=2))
                 (results / 'phases.json').write_text(json.dumps(records, indent=2))
+                from native_summary import validate_workspace_endpoints
+                validate_workspace_endpoints(records[-1])
                 print(f'Captured {label}', flush=True)
         # A static scene can otherwise leave the last queries uncollected.
         # Request later frames outside the measurement interval; never glFinish.

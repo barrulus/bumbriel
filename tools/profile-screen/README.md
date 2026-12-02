@@ -36,12 +36,12 @@ nix develop .#profile --command python3 tools/profile-screen/run.py --workload b
 nix develop .#profile --command python3 tools/profile-screen/run.py --workload combined
 ```
 
-| Workload | Cached blur | Window opacity |
-| --- | --- | --- |
-| baseline (default) | Off | 1.0 |
-| transparency | Off | 0.85 |
-| blur | On | 1.0 |
-| combined | On | 0.85 |
+| Workload           | Cached blur | Window opacity |
+| ------------------ | ----------- | -------------- |
+| baseline (default) | Off         | 1.0            |
+| transparency       | Off         | 0.85           |
+| blur               | On          | 1.0            |
+| combined           | On          | 0.85           |
 
 **Client-declared opaque windows suppress their surface blur nodes.** This fixture paints opaque content but uses ARGB buffers without declaring an opaque region, so the `blur` workload still executes blur at window opacity 1.0 (confirmed in its smoke trace). It isolates blur without compositor-applied window transparency; it does not represent an opaque-region-optimized application. Compare `transparency` against `baseline` for transparency's cost, and `combined` against `transparency` for blur's incremental cost at identical opacity. Blur radius 3, two passes, and caching stay fixed. Every result records the workload, blur setting, and opacity in `metadata.json`.
 
@@ -90,18 +90,18 @@ CPU and GPU zone times are **inclusive**: never sum a parent with its children. 
 
 Existing zones cover `Output::handleFrame`, dirty layout, animation ticking, output-state build/commit, render-list construction, texture/rect/border/shadow/blur draws, the whole GPU render pass, and submission. Added scopes separate:
 
-| Stage | Domain | What to inspect |
-| --- | --- | --- |
-| Scene output build, workspace scene render, background, damage expansion, output-effects dispatch | CPU | Traversal and damage overhead before draws |
-| Render target setup, framebuffer allocation/reuse/import, scratch acquire/pool lookup/retirement | CPU | Cold allocation vs steady reuse |
-| Texture from buffer, DMA-BUF import, SHM upload | CPU | Driver/import work and texture-view reuse |
-| Capture acquire/clear, capture texture import, workspace effect composite | CPU + GPU | Offscreen workspace/effect work |
-| In-place effect → source copy → source import | CPU + GPU | The extra full-screen intermediate and its view |
-| Effect composite/history → animation texture → effect draw | CPU + GPU | Total effect path vs actual draw; shader history only when used |
-| Effect parameter/uniform upload | CPU | Uniform and program setup |
-| Output transform → output transform draw | CPU + GPU | Final encoded copy or colour conversion |
-| Submit synchronization/flush; implicit synchronization | CPU | Fence setup, flush, or blocking waits |
-| Unfiltered capture | CPU + GPU | Only if a capture consumer requests it; intentionally absent in this workload |
+| Stage                                                                                             | Domain    | What to inspect                                                               |
+| ------------------------------------------------------------------------------------------------- | --------- | ----------------------------------------------------------------------------- |
+| Scene output build, workspace scene render, background, damage expansion, output-effects dispatch | CPU       | Traversal and damage overhead before draws                                    |
+| Render target setup, framebuffer allocation/reuse/import, scratch acquire/pool lookup/retirement  | CPU       | Cold allocation vs steady reuse                                               |
+| Texture from buffer, DMA-BUF import, SHM upload                                                   | CPU       | Driver/import work and texture-view reuse                                     |
+| Capture acquire/clear, capture texture import, workspace effect composite                         | CPU + GPU | Offscreen workspace/effect work                                               |
+| In-place effect → source copy → source import                                                     | CPU + GPU | The extra full-screen intermediate and its view                               |
+| Effect composite/history → animation texture → effect draw                                        | CPU + GPU | Total effect path vs actual draw; shader history only when used               |
+| Effect parameter/uniform upload                                                                   | CPU       | Uniform and program setup                                                     |
+| Output transform → output transform draw                                                          | CPU + GPU | Final encoded copy or colour conversion                                       |
+| Submit synchronization/flush; implicit synchronization                                            | CPU       | Fence setup, flush, or blocking waits                                         |
+| Unfiltered capture                                                                                | CPU + GPU | Only if a capture consumer requests it; intentionally absent in this workload |
 
 Copy zones include source/destination dimensions, DRM formats, and rectangle counts. GPU zones end before submission flush/fence and collect asynchronously; this instrumentation adds no `glFinish` or synchronous query readback. Scope cleanup balances new zones on early returns. A query-backlog plot exposes collection stalls; ring exhaustion or disjoint timestamps mark the capture incomplete and cause export validation to fail. Detailed queries themselves add overhead, so compare cases in the same instrumented binary and confirm any eventual optimization in an uninstrumented build.
 
@@ -166,7 +166,6 @@ The pre-effect composition is invalidated after a direct frame, forcing a full r
 
 Metadata records `direct_screen_output`. Eligible frames have a `screen effect direct output` GPU zone instead of `in-place source copy` and `output transform draw`; fallback remains valid and must be checked when interpreting results. The environment flag is `UMBRIEL_EXPERIMENT_DIRECT_SCREEN_OUTPUT=1`. Harness-only `screen-output-direct on|off` toggles it, damages all outputs and waits for a drawn frame, allowing exact frozen-time image comparisons in `effect/screen_direct_output`.
 
-
 ## Tracy-disabled validation suite
 
 From the logged-out TTY, the local launcher can build and run all comparisons:
@@ -185,13 +184,11 @@ Presentation statistics include only intervals wholly inside 50–400 ms after e
 
 For an individual comparison, use `--uninstrumented --workload combined --background small-updates`, adding optimization flags as needed. `--background changing` and `--background-hz 30` also work with the Tracy build for detailed diagnosis. The full suite accepts `--slides`, `--repeats`, `--background-hz`, and a fresh `--results` destination.
 
-
 ## Background pacing diagnosis
 
 Run `~/umbriel-harness --tracy-suite` from the logged-out TTY. This captures six sessions with all three optimizations enabled: static, changing, small-updates, then the reverse order. Each captures all four shader cases, including shader off, at the same default 30 Hz background update rate. Allow roughly 6–10 minutes including Tracy export. Results are saved separately under `profile-results/background-tracy-<timestamp>/`, with a completion manifest and the usual CPU/GPU traces, presentation plots and counters. Existing captures remain untouched.
 
 Tracy no longer forces an extra frame after every output commit. This preserves natural scheduling while profiling; older traces used that scheduling behavior and should not be used as precise pacing controls for this suite. GPU query-drain requests remain outside measured phases. The `optimized blur rebuild decision` CPU marker records cache validity, consumers, dirty-marker state and rebuild bounds; existing GPU blur zones show the actual rebuild cost. Compare these events against the output presentation plots to distinguish cache work from scheduling delays. Tracy itself adds overhead, so use the completed Tracy-disabled suite as the native performance reference.
-
 
 ## Experiment 4: retain transient scratch across intermittent updates
 
@@ -200,7 +197,6 @@ Tracy no longer forces an extra frame after every output commit. This preserves 
 Run `~/umbriel-harness --scratch-suite` from the logged-out TTY. Eight Tracy-disabled sessions test changing and small-update backgrounds in control/retained/retained/control order. All three earlier optimizations stay enabled, isolating scratch retention. Allow about 8–10 minutes plus build time. Separate results are saved under `profile-results/scratch-<timestamp>/`.
 
 The `framebuffer new allocation` CPU zone distinguishes actual allocation work from cheap matching-buffer reuse when profiling. GPU budget tests verify reuse after four intervening frames, no pool growth for the repeated workload, and eviction after eight idle frames. Native measurements must establish whether this improves presentation pacing before enabling it by default.
-
 
 ## Production retention and partial cache updates
 
@@ -211,3 +207,19 @@ Partial cache updates are enabled by default and can be disabled with `UMBRIEL_P
 A changed region is expanded for the blur kernel. Scratch calculations include additional sampling margins; only the valid result and required half-resolution halo are written to persistent caches. The remainder is preserved. `render/partial_blur_cache` compares the entire resulting image with a forced full rebuild and checks that the partial path was exercised. It covers repeated changes, odd positions, multiple radii, movement and fractional-scale fallback. The harness-only `blur-cache-refresh` command forces the reference rebuild and reports the partial-update count.
 
 For native validation run `~/umbriel-harness --partial-blur-suite` from the logged-out TTY. Eight sessions compare full and partial rebuilding in both orders for changing and small-update backgrounds. All earlier optimizations, including bounded scratch retention, remain enabled. Allow 8–10 minutes plus build time. Results are saved separately under `profile-results/partial-blur-<timestamp>/`. The individual `--partial-blur` flag also works in Tracy mode; metadata records it. Older suites explicitly disable partial updates to preserve their comparison controls.
+
+## Reviewed native results (2026-12-02)
+
+Measurements used the local Intel ARL iGPU, 1920×1080 at 144 Hz, scale 1, SDR and combined blur/transparency. Each comparison used one binary and reversed run order. GPU engine work below is aggregate work per output commit, not individual frame latency. These synthetic results do not establish gaming performance on Santi's different hardware.
+
+| Comparison                                             | Vibrance GPU work per commit | Sampled two-refresh intervals       |
+| ------------------------------------------------------ | ---------------------------- | ----------------------------------- |
+| First three experiments, static background             | 5.09 → 3.32 ms (35% lower)   | None in either optimized repetition |
+| Scratch retention, small updates                       | 4.27 → 4.16 ms               | 25.7% → 2.5%                        |
+| Partial blur updates, small updates, retention enabled | 4.19 → 3.79 ms (9.4% lower)  | 8.0% → 0%                           |
+
+These are separate comparisons; do not add percentages or treat their timings as one simultaneous experiment. Scratch retention reduced CPU time per commit for small-update vibrance from 1.15 to 0.64 ms. With partial updates, all four shader cases across both small-update repetitions recorded zero two-refresh intervals in 7,902 sampled animation-interior intervals. Fully changing backgrounds still require broad rebuilds and retain pacing variability.
+
+Evidence directories are `validation-20261202-205630`, `scratch-20261202-213805`, and `partial-blur-20261202-220746` under the ignored `profile-results/` directory. The partial suite's `03-changing-partial`, phase `1/vibrance`, is excluded: the user reported a touchpad swipe and its recorded final workspace was `eDP-1:1` instead of `eDP-1:2`. It is not evidence for a full-background regression or improvement. Later small-update sessions started fresh and had expected endpoint states. Raw input was not captured, so matching endpoints alone cannot prove absence of input.
+
+Future captures reject unexpected workspace endpoints after preserving the phase data. This guard catches the observed interference; it does not replace avoiding input during measurement. The contamination does not require repeating the clean small-update comparison.

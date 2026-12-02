@@ -44,12 +44,26 @@ def presentation_summary(samples, windows, smoke=False):
             'failed_presentations_in_phase': sum(not s['presented'] for s in samples)}
 
 
+def validate_workspace_endpoints(record):
+    # Every phase warms to workspace 2 and uses an even number of slides.
+    # This catches endpoint changes from accidental input, not every possible
+    # intervening gesture; raw input is deliberately not recorded.
+    for key in ['outputs_before', 'outputs_after']:
+        outputs = record[key]
+        if len(outputs) != 1:
+            raise ValueError(f"{record['phase']}: expected one output at {key}")
+        output = outputs[0]
+        if output['active_workspace'] != f"{output['name']}:2":
+            raise ValueError(f"{record['phase']}: unexpected workspace at {key}; possible input interference")
+
+
 def summarize(directory):
     directory = Path(directory)
     metadata = json.loads((directory / 'metadata.json').read_text())
     markers = json.loads((directory / 'markers.json').read_text())
     rows = []
     for record in json.loads((directory / 'phases.json').read_text()):
+        validate_workspace_endpoints(record)
         before, after = record['before'], record['after']
         elapsed = (after['monotonic_ns'] - before['monotonic_ns']) / 1e9
         commits = sum(o['direct_scanout']['commits'] for o in record['outputs_after']) - sum(
