@@ -19,9 +19,34 @@ def load(name):
 
 run = load('run')
 export = load('export')
+native = load('native_summary')
+suite = load('validation_suite')
 
 
 class ProfileTest(unittest.TestCase):
+    def test_validation_suite_balances_each_background(self):
+        plan = suite.build_plan()
+        self.assertEqual(len(plan), 12)
+        for background in ['static', 'changing', 'small-updates']:
+            self.assertEqual([r['optimized'] for r in plan if r['background'] == background],
+                             [False, True, True, False])
+
+    def test_native_presentation_excludes_idle_gaps(self):
+        samples = [{'presented': True, 'when_ns': t, 'received_ns': t, 'sequence': seq}
+                   for t, seq in [(100_000_000, 1), (107_000_000, 2), (121_000_000, 4),
+                                  (650_000_000, 80), (657_000_000, 81)]]
+        result = native.presentation_summary(samples, [(50_000_000, 400_000_000),
+                                                       (600_000_000, 950_000_000)])
+        self.assertEqual(result['sampled_intervals'], 3)
+        self.assertEqual(result['vblank_steps'], {1: 2, 2: 1})
+        self.assertEqual(result['two_or_more_vblank_intervals'], 1)
+        self.assertAlmostEqual(result['mean_interval_ms'], 28 / 3)
+
+    def test_native_presentation_rejects_unaligned_clock(self):
+        with self.assertRaisesRegex(ValueError, 'clock'):
+            native.presentation_summary([{'presented': True, 'when_ns': 1, 'received_ns': 2_000_000_000,
+                                          'sequence': 1}], [(0, 100)])
+
     def test_workloads_vary_blur_and_opacity_independently(self):
         import tomllib
         expected = {'baseline': (False, 1.0), 'transparency': (False, 0.85),

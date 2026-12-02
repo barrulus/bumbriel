@@ -155,7 +155,7 @@ Metadata records `blur_interior`; Tracy records `Blur Interior Split Used` and s
 
 `--direct-screen-output` lets a full-frame screen effect read the existing encoded SDR composition texture and write straight into the distinct output buffer. This removes both the in-place source copy and the final encoded output copy. It does not fuse arbitrary colour conversion into user shaders. HDR/colour transforms, 10-bit/alpha output formats, partial damage, feedback history, active cursor effects, saved unfiltered captures, and blur-padding restoration retain the original path. Software cursors and debug overlays continue drawing after the screen effect into the final target.
 
-The pre-effect composition is invalidated after a direct frame, forcing a full rebuild when it is next used. This protects damage/capture correctness but is a tradeoff to evaluate on workloads with small updates. No new texture is allocated. The flag is independent of the two blur experiments; the four-run comparison below holds both earlier improvements enabled:
+The pre-effect composition is invalidated after a direct frame, forcing a full rebuild on the next actual pixel change. Callback-only commits with no pixel damage remain idle and preserve this cache state. This protects damage/capture correctness but is a tradeoff to evaluate on workloads with small updates. No new texture is allocated. The flag is independent of the two blur experiments; the four-run comparison below holds both earlier improvements enabled:
 
 ```sh
 ~/umbriel-harness --workload combined --full-blur-cache --blur-interior
@@ -165,3 +165,22 @@ The pre-effect composition is invalidated after a direct frame, forcing a full r
 ```
 
 Metadata records `direct_screen_output`. Eligible frames have a `screen effect direct output` GPU zone instead of `in-place source copy` and `output transform draw`; fallback remains valid and must be checked when interpreting results. The environment flag is `UMBRIEL_EXPERIMENT_DIRECT_SCREEN_OUTPUT=1`. Harness-only `screen-output-direct on|off` toggles it, damages all outputs and waits for a drawn frame, allowing exact frozen-time image comparisons in `effect/screen_direct_output`.
+
+
+## Tracy-disabled validation suite
+
+From the logged-out TTY, the local launcher can build and run all comparisons:
+
+```sh
+~/umbriel-harness --validation-suite
+```
+
+This uses `build-validation`, an optimized build with Tracy completely disabled. It runs twelve sessions: baseline, all three optimizations enabled, enabled again, then baseline again for each of three backgrounds. Each session tests off, pass-through, contrast, and vibrance with combined blur/transparency, one repeat and twenty slides per shader. Allow about 12–15 minutes plus build time. The baseline disables all three experiments. No production defaults change.
+
+The backgrounds are `static` (the original fixture), `changing` (full background colour changes), and `small-updates` (a 200×200 child changes over a fixed background). Updates are capped at 30 Hz by default; actual acknowledged counts are recorded per phase. These controlled updates exercise blur-cache invalidation without a video decoder or wallpaper service. They are synthetic workloads, not a substitute for application testing.
+
+Results go into a new `profile-results/validation-<timestamp>/` directory. `suite.json` records each completed session; failures stop the suite and retain earlier results. Existing directories are never overwritten. Each session includes `native-summary.json`, raw presentation samples in `phases.json`, monotonic slide markers in `markers.json`, hardware/binary metadata and logs. There is no Tracy capture in this mode. The compositor verifies at runtime that Tracy is disabled.
+
+Presentation statistics include only intervals wholly inside 50–400 ms after each slide, excluding deliberate idle gaps. Vblank sequence steps identify longer presentation intervals. CPU and DRM engine counters measure aggregate work per output commit; **they are not individual frame GPU latency**. The bounded presentation recorder is harness-only and inactive outside measured phases. Metadata marks headless smoke runs, which do not provide native performance evidence.
+
+For an individual comparison, use `--uninstrumented --workload combined --background small-updates`, adding optimization flags as needed. `--background changing` and `--background-hz 30` also work with the Tracy build for detailed diagnosis. The full suite accepts `--slides`, `--repeats`, `--background-hz`, and a fresh `--results` destination.

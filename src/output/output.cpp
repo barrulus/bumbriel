@@ -2485,6 +2485,21 @@ namespace umbriel {
 
   void Output::handlePresent(void* data) {
     const auto* event = static_cast<const wlr_output_event_present*>(data);
+#ifdef UMBRIEL_HARNESS
+    if (m_samplePresentations) {
+      if (m_presentationSamples.size() >= 16384) {
+        m_presentationOverflow = true;
+      } else {
+        timespec received{};
+        clock_gettime(CLOCK_MONOTONIC, &received);
+        m_presentationSamples.push_back(
+            {static_cast<int64_t>(received.tv_sec) * 1'000'000'000 + received.tv_nsec,
+             event->presented ? static_cast<int64_t>(event->when.tv_sec) * 1'000'000'000 + event->when.tv_nsec : 0,
+             event->presented ? event->seq : 0, event->presented}
+        );
+      }
+    }
+#endif
 #ifdef TRACY_ENABLE
     if (event->presented) {
       if (m_tracyIntervalPlot == nullptr) {

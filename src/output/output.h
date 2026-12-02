@@ -18,6 +18,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 #include <wayland-server-core.h>
 
 struct wlr_gamma_control_v1;
@@ -162,6 +163,23 @@ namespace umbriel {
     bool configuredCyclicWorkspaces() const;
     bool tearingRequested() const;
     bool lastCommitTearing() const { return m_lastCommitTearing; }
+#ifdef UMBRIEL_HARNESS
+    struct PresentationSample {
+      int64_t receivedNs;
+      int64_t whenNs;
+      uint64_t sequence;
+      bool presented;
+    };
+    void startPresentationSamples() {
+      m_presentationSamples.clear();
+      m_presentationSamples.reserve(16384);
+      m_presentationOverflow = false;
+      m_samplePresentations = true;
+    }
+    void stopPresentationSamples() { m_samplePresentations = false; }
+    const std::vector<PresentationSample>& presentationSamples() const { return m_presentationSamples; }
+    bool presentationSamplesOverflowed() const { return m_presentationOverflow; }
+#endif
     const std::optional<uint32_t>& lastPresentationFlags() const { return m_lastPresentationFlags; }
     const std::optional<bool>& lastPresentationPresented() const { return m_lastPresentationPresented; }
     std::optional<bool> lastPresentationVsync() const;
@@ -365,6 +383,11 @@ namespace umbriel {
     const char* m_tracyVblankPlot = nullptr;
     int64_t m_tracyLastPresentNs = 0;
     unsigned m_tracyLastPresentSeq = 0;
+#endif
+#ifdef UMBRIEL_HARNESS
+    std::vector<PresentationSample> m_presentationSamples;
+    bool m_samplePresentations = false;
+    bool m_presentationOverflow = false;
 #endif
     TearingCommitRecovery m_tearingRecovery;
     int m_deferredWidth = 0;

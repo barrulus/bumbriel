@@ -1592,6 +1592,40 @@ namespace umbriel {
     return nlohmann::json{{"ok", nullptr}};
   }
 
+  nlohmann::json IpcCommands::presentationSamples(Server& server, IpcArgs args) {
+    if (args.size() != 1 || (args.front() != "start" && args.front() != "stop")) {
+      return nlohmann::json{{"err", "expected start or stop"}};
+    }
+    nlohmann::json outputs = nlohmann::json::array();
+    for (const auto& output : server.outputs()) {
+      if (args.front() == "start") {
+        output->startPresentationSamples();
+      } else {
+        output->stopPresentationSamples();
+        nlohmann::json samples = nlohmann::json::array();
+        for (const auto& sample : output->presentationSamples()) {
+          samples.push_back(
+              {{"received_ns", sample.receivedNs},
+               {"when_ns", sample.whenNs},
+               {"sequence", sample.sequence},
+               {"presented", sample.presented}}
+          );
+        }
+        outputs.push_back(
+            {{"name", output->wlr()->name},
+             {"overflow", output->presentationSamplesOverflowed()},
+             {"samples", std::move(samples)}}
+        );
+      }
+    }
+#ifdef TRACY_ENABLE
+    constexpr bool tracy = true;
+#else
+    constexpr bool tracy = false;
+#endif
+    return nlohmann::json{{"ok", {{"tracy_enabled", tracy}, {"outputs", std::move(outputs)}}}};
+  }
+
   nlohmann::json IpcCommands::screenOutputDirect(Server& server, IpcArgs args) {
     if (!onOrOff(args)) {
       return nlohmann::json{{"err", "expected on or off"}};
@@ -1743,6 +1777,8 @@ namespace umbriel {
        IpcCommandGroup::Harness, true, &IpcCommands::swipeForTest, nullptr},
       {"animation-capture-fail", "<on|off>", "inject animation capture failure (harness only)",
        IpcCommandGroup::Harness, true, &IpcCommands::animationCaptureFail, nullptr},
+      {"presentation-samples", "<start|stop>", "record bounded presentation samples without Tracy (harness only)",
+       IpcCommandGroup::Harness, true, &IpcCommands::presentationSamples, nullptr},
       {"screen-output-direct", "<on|off>", "toggle direct SDR screen output and wait for a frame (harness only)",
        IpcCommandGroup::Harness, true, &IpcCommands::screenOutputDirect, nullptr, 35},
       {"blur-composite-split", "<on|off>",
