@@ -50,6 +50,23 @@ static bool test_scratch_pool_eviction(struct fixture* fixture) {
   ok &= check(s2.alloc_count == s1.alloc_count, "frame 2 reused scratch pool without allocating");
   ok &= check(s2.live_scratch_bytes > 0, "scratch pool still live after frame 2");
 
+  if (fx_get_renderer(fixture->renderer)->retain_scratch) {
+    // A 30 Hz rebuild can be separated by four other frames at 144 Hz.
+    wlr_scene_node_set_enabled(&blur->node, false);
+    for (int i = 0; i < 4; i++) {
+      float color[4] = {0.3f + i * 0.01f, 0.3f, 0.4f, 1.0f};
+      wlr_scene_rect_set_color(bg, color);
+      render_frame(fixture, scene_output, &rendered);
+      ok &= check(rendered, "intervening frame rendered");
+    }
+    wlr_scene_node_set_enabled(&blur->node, true);
+    render_frame(fixture, scene_output, &rendered);
+    struct fx_renderer_stats reused = fx_renderer_get_stats_for_test(fixture->renderer);
+    ok &= check(rendered, "intermittent blur rendered");
+    ok &= check(reused.alloc_count == s2.alloc_count, "intermittent blur reused retained scratch");
+    ok &= check(reused.live_scratch_bytes == s2.live_scratch_bytes, "retention did not grow scratch pool");
+  }
+
   // Disable blur and render 2 idle frames (with a tiny bg color change so passes execute).
   wlr_scene_node_set_enabled(&blur->node, false);
   const float bg_color3[4] = {0.3f, 0.3f, 0.4f, 1.0f};
@@ -62,8 +79,21 @@ static bool test_scratch_pool_eviction(struct fixture* fixture) {
   render_frame(fixture, scene_output, &rendered);
   ok &= check(rendered, "idle frame 2 rendered");
 
+  if (fx_get_renderer(fixture->renderer)->retain_scratch) {
+    ok &= check(
+        fx_renderer_get_stats_for_test(fixture->renderer).live_scratch_bytes > 0,
+        "retained scratch survives two idle frames"
+    );
+    for (int i = 2; i < 8; i++) {
+      float color[4] = {0.4f + i * 0.01f, 0.3f, 0.4f, 1.0f};
+      wlr_scene_rect_set_color(bg, color);
+      render_frame(fixture, scene_output, &rendered);
+      ok &= check(rendered, "retirement frame rendered");
+    }
+  }
+
   struct fx_renderer_stats s_idle = fx_renderer_get_stats_for_test(fixture->renderer);
-  ok &= check(s_idle.live_scratch_bytes == 0, "scratch pool evicted after 2 idle frames");
+  ok &= check(s_idle.live_scratch_bytes == 0, "scratch pool evicted after configured idle frames");
 
   wlr_scene_output_destroy(scene_output);
   wlr_scene_node_destroy(&scene->tree.node);
@@ -145,6 +175,9 @@ int main(int argc, char** argv) {
   (void)create_output_buffer;
   bool ok = false;
   if (strcmp(argv[1], "scratch-pool-eviction") == 0) {
+    ok = test_scratch_pool_eviction(&fixture);
+  } else if (strcmp(argv[1], "scratch-pool-retention") == 0) {
+    fx_get_renderer(fixture.renderer)->retain_scratch = true;
     ok = test_scratch_pool_eviction(&fixture);
   } else if (strcmp(argv[1], "persistent-full-cache-eviction") == 0) {
     fx_get_renderer(fixture.renderer)->cache_full_blur = true;

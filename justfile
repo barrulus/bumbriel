@@ -245,6 +245,7 @@ profile-screen *args:
     for arg in {{args}}; do
         if [[ "$arg" == --uninstrumented ]]; then recipe=validate-screen-build; fi
         if [[ "$arg" == --validation-suite ]]; then recipe=validate-screen-build; entry=validation_suite.py; fi
+        if [[ "$arg" == --scratch-suite ]]; then recipe=validate-screen-build; entry=validation_suite.py; fi
         if [[ "$arg" == --tracy-suite ]]; then recipe=profile-screen-build; entry=validation_suite.py; fi
     done
     just "$recipe"

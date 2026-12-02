@@ -340,6 +340,7 @@ if build_tests
   )
   foreach case_name : [
     'scratch-pool-eviction',
+    'scratch-pool-retention',
     'persistent-cache-eviction',
     'persistent-full-cache-eviction',
   ]

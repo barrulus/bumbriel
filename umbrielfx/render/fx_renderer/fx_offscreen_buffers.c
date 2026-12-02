@@ -141,6 +141,13 @@ void fx_scratch_end_frame(struct fx_offscreen_buffers* fbos, uint32_t max_idle_f
   if (fbos == NULL) {
     return;
   }
+  // Keep transient blur buffers across 30 Hz updates on high-refresh outputs.
+  // Persistent cache eviction remains unchanged; this experiment only extends
+  // the scratch pool's existing bounded frame-based grace period.
+  if (fbos->renderer->retain_scratch && max_idle_frames == FX_OFFSCREEN_IDLE_FRAME_LIMIT) {
+    max_idle_frames = 8;
+  }
+
   struct fx_scratch_pool* pool = &fbos->scratch;
   size_t out = 0;
   for (size_t i = 0; i < pool->count; i++) {

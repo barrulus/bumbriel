@@ -618,6 +618,8 @@ struct wlr_renderer* fx_renderer_create_egl(struct wlr_egl* egl) {
   if (renderer == NULL) {
     return NULL;
   }
+  const char* retain_scratch = getenv("UMBRIEL_EXPERIMENT_RETAIN_SCRATCH");
+  renderer->retain_scratch = retain_scratch != NULL && strcmp(retain_scratch, "1") == 0;
   const char* cache_full_blur = getenv("UMBRIEL_EXPERIMENT_FULL_BLUR_CACHE");
   renderer->cache_full_blur = cache_full_blur != NULL && strcmp(cache_full_blur, "1") == 0;
   const char* split_blur_interior = getenv("UMBRIEL_EXPERIMENT_BLUR_INTERIOR");

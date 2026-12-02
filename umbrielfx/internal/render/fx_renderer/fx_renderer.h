@@ -307,6 +307,7 @@ struct fx_renderer {
   // Set only through fx_renderer_split_blur_composite_for_test.
   bool split_blur_composite_for_test;
   // Opt-in profiling experiment; retain the completed full-resolution blur.
+  bool retain_scratch;
   bool cache_full_blur;
   bool split_blur_interior;
   bool direct_screen_output;

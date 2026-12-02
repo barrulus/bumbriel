@@ -174,6 +174,7 @@ def main():
                         help='Experiment: draw eligible SDR screen effects straight to output')
     parser.add_argument('--blur-interior', action='store_true',
                         help='Experiment: simplify cached blur interiors; requires --full-blur-cache')
+    parser.add_argument('--retain-scratch', action='store_true', help='Experiment: retain scratch buffers for eight idle frames')
     parser.add_argument('--full-blur-cache', action='store_true', help='Experiment: cache the final blur upsample')
     parser.add_argument('--smoke-headless', action='store_true', help='Validate orchestration only; NOT a GPU benchmark')
     args = parser.parse_args()
@@ -218,6 +219,8 @@ def main():
                          'NOTIFY_SOCKET', 'SYSTEMD_EXEC_PID', 'INVOCATION_ID'}}
     env.update(XDG_RUNTIME_DIR=str(runtime), XDG_CACHE_HOME=str(results / 'cache'),
                XDG_CONFIG_HOME=str(results / 'config'), XDG_STATE_HOME=str(results / 'state'), TRACY_PORT='8086')
+    if args.retain_scratch:
+        env['UMBRIEL_EXPERIMENT_RETAIN_SCRATCH'] = '1'
     if args.direct_screen_output:
         env['UMBRIEL_EXPERIMENT_DIRECT_SCREEN_OUTPUT'] = '1'
     if args.blur_interior:
@@ -238,7 +241,7 @@ def main():
     if validation.returncode:
         raise RuntimeError(f'Invalid benchmark configuration; see {results}/validation.log')
     metadata = {'git_revision': subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip(),
-                'direct_screen_output': args.direct_screen_output, 'blur_interior': args.blur_interior, 'full_blur_cache': args.full_blur_cache,
+                'retain_scratch': args.retain_scratch, 'direct_screen_output': args.direct_screen_output, 'blur_interior': args.blur_interior, 'full_blur_cache': args.full_blur_cache,
                 'workload': workload, 'blur_enabled': WORKLOADS[workload][0],
                 'window_opacity': WORKLOADS[workload][1],
                 'uninstrumented': args.uninstrumented, 'background': args.background, 'background_hz': args.background_hz,

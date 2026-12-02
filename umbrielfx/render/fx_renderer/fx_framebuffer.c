@@ -171,56 +171,59 @@ void fx_framebuffer_get_or_create_custom(
     *fx_framebuffer = NULL;
   }
 
-  // Get the best supported DRM format (DMABUF if supported)
-  const struct wlr_drm_format_set* texture_formats =
-      wlr_renderer_get_texture_formats(&renderer->wlr_renderer, renderer->wlr_renderer.render_buffer_caps);
-  const struct wlr_drm_format_set* formats =
-      format == DRM_FORMAT_ABGR16161616F ? wlr_egl_get_dmabuf_render_formats(renderer->egl) : texture_formats;
-  const struct wlr_drm_format* drm_format = wlr_drm_format_set_get(formats, format);
-  if (drm_format == NULL) {
-    wlr_log(WLR_ERROR, "Failed to get a supported format while allocating buffer");
-    *failed = true;
-    return;
-  }
+  {
+    TRACY_SCOPE_CPU("framebuffer new allocation");
+    // Get the best supported DRM format (DMABUF if supported)
+    const struct wlr_drm_format_set* texture_formats =
+        wlr_renderer_get_texture_formats(&renderer->wlr_renderer, renderer->wlr_renderer.render_buffer_caps);
+    const struct wlr_drm_format_set* formats =
+        format == DRM_FORMAT_ABGR16161616F ? wlr_egl_get_dmabuf_render_formats(renderer->egl) : texture_formats;
+    const struct wlr_drm_format* drm_format = wlr_drm_format_set_get(formats, format);
+    if (drm_format == NULL) {
+      wlr_log(WLR_ERROR, "Failed to get a supported format while allocating buffer");
+      *failed = true;
+      return;
+    }
 
-  struct wlr_buffer* wlr_buffer = wlr_allocator_create_buffer(allocator, width, height, drm_format);
-  if (wlr_buffer == NULL) {
-    wlr_log(WLR_ERROR, "Failed to allocate wlr_buffer");
-    *failed = true;
-    return;
-  }
+    struct wlr_buffer* wlr_buffer = wlr_allocator_create_buffer(allocator, width, height, drm_format);
+    if (wlr_buffer == NULL) {
+      wlr_log(WLR_ERROR, "Failed to allocate wlr_buffer");
+      *failed = true;
+      return;
+    }
 
-  *fx_framebuffer = fx_framebuffer_get_or_create(renderer, wlr_buffer);
-  if (*fx_framebuffer == NULL) {
-    wlr_log(WLR_ERROR, "Failed to allocate fx_buffer");
-    wlr_buffer_drop(wlr_buffer);
-    *failed = true;
-    return;
-  }
-  (*fx_framebuffer)->owned = true;
-  GLuint fbo = fx_framebuffer_get_fbo(*fx_framebuffer);
-  if (fbo == 0) {
-    wlr_buffer_drop(wlr_buffer);
-    *fx_framebuffer = NULL;
-    *failed = true;
-    return;
-  }
+    *fx_framebuffer = fx_framebuffer_get_or_create(renderer, wlr_buffer);
+    if (*fx_framebuffer == NULL) {
+      wlr_log(WLR_ERROR, "Failed to allocate fx_buffer");
+      wlr_buffer_drop(wlr_buffer);
+      *failed = true;
+      return;
+    }
+    (*fx_framebuffer)->owned = true;
+    GLuint fbo = fx_framebuffer_get_fbo(*fx_framebuffer);
+    if (fbo == 0) {
+      wlr_buffer_drop(wlr_buffer);
+      *fx_framebuffer = NULL;
+      *failed = true;
+      return;
+    }
 
-  renderer->stats.alloc_count++;
+    renderer->stats.alloc_count++;
 
-  // Allocated DMA-BUF contents are undefined. This is especially visible
-  // with FP16 effect buffers, where a blur kernel can spread extreme values
-  // far beyond the region that has been rendered so far.
-  GLboolean scissor_enabled = glIsEnabled(GL_SCISSOR_TEST);
-  GLfloat clear_color[4];
-  glGetFloatv(GL_COLOR_CLEAR_VALUE, clear_color);
-  glBindFramebuffer(GL_FRAMEBUFFER, fbo);
-  glDisable(GL_SCISSOR_TEST);
-  glClearColor(0.0F, 0.0F, 0.0F, 0.0F);
-  glClear(GL_COLOR_BUFFER_BIT);
-  glClearColor(clear_color[0], clear_color[1], clear_color[2], clear_color[3]);
-  if (scissor_enabled) {
-    glEnable(GL_SCISSOR_TEST);
+    // Allocated DMA-BUF contents are undefined. This is especially visible
+    // with FP16 effect buffers, where a blur kernel can spread extreme values
+    // far beyond the region that has been rendered so far.
+    GLboolean scissor_enabled = glIsEnabled(GL_SCISSOR_TEST);
+    GLfloat clear_color[4];
+    glGetFloatv(GL_COLOR_CLEAR_VALUE, clear_color);
+    glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+    glDisable(GL_SCISSOR_TEST);
+    glClearColor(0.0F, 0.0F, 0.0F, 0.0F);
+    glClear(GL_COLOR_BUFFER_BIT);
+    glClearColor(clear_color[0], clear_color[1], clear_color[2], clear_color[3]);
+    if (scissor_enabled) {
+      glEnable(GL_SCISSOR_TEST);
+    }
   }
 }
 
