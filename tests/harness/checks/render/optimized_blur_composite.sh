@@ -21,3 +21,17 @@ compare "quarter workspace slide"
 "$UMBRIEL" clock-advance 1250
 compare "half workspace slide"
 "$UMBRIEL" clock-advance 5000
+
+"$UMBRIEL" msg workspace-switch 1 > /dev/null
+"$UMBRIEL" clock-advance 5000
+cat >> "$UMBRIEL_CONFIG" <<'CONFIG'
+[output."HEADLESS-1"]
+scale = 1.25
+CONFIG
+"$UMBRIEL" msg config-reload > /dev/null
+"$UMBRIEL" clock-advance 5000
+compare "fractional-scale rounded blur"
+sed -i 's/^corner_radius = 24$/corner_radius = 100/' "$UMBRIEL_CONFIG"
+"$UMBRIEL" msg config-reload > /dev/null
+"$UMBRIEL" clock-advance 5000
+compare "large corners and small interiors"

@@ -135,3 +135,18 @@ The equivalent renderer environment flag is `UMBRIEL_EXPERIMENT_FULL_BLUR_CACHE=
 After this comparison, investigate avoidable blur coverage/overdraw, then the extra output conversion pass with screen effects. Keep each experiment independently measurable; do not combine unvalidated changes in one timing result.
 
 Validation for the first experiment: six harness Python tests, fourteen focused Intel GPU tests (including full-cache eviction), and seven compositor checks passed. The new optimized-blur image comparison also passes with the experiment disabled. Native performance measurements are still required before deciding whether to retain this tradeoff.
+
+## Experiment 2: simpler cached blur interiors
+
+`--blur-interior` requires `--full-blur-cache` and adds an independently switchable draw optimization. Visibility and opaque-region culling already constrain scene blur draws. This experiment instead avoids rounded-corner shader work over the interior: draw a conservative inset rectangle with the ordinary texture shader, then draw the remaining edge region with the existing corner shader. The pixel regions are disjoint and retain identical texture coordinates. Opaque cached interiors can also avoid blending through the texture renderer's existing opacity handling. Alpha textures retain blending. Cutouts, oversized radii, and shapes without a safe interior fall back to the original draw. No additional texture cache is allocated.
+
+Compare full-resolution caching alone with caching plus the interior split, in both orders:
+
+```sh
+~/umbriel-harness --workload combined --full-blur-cache
+~/umbriel-harness --workload combined --full-blur-cache --blur-interior
+~/umbriel-harness --workload combined --full-blur-cache --blur-interior
+~/umbriel-harness --workload combined --full-blur-cache
+```
+
+Metadata records `blur_interior`; Tracy records `Blur Interior Split Used` and separate `blur cached interior` / `blur cached edges` zones. This introduces an extra draw for each eligible blur, so measure the CPU and GPU tradeoff before enabling it by default. The renderer flag is `UMBRIEL_EXPERIMENT_BLUR_INTERIOR=1`; image checks should also enable the full-blur cache. The optimized blur comparison covers fractional output scale and large radii as well as fades, masks, colour controls, overview and translated workspace captures.

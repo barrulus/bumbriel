@@ -3292,6 +3292,79 @@ static void render_blur_composite(
   TRACY_BOTH_ZONES_END;
 }
 
+// Conservative rectangle wholly inside a rounded shape, including a two-pixel
+// guard for the shaders' fractional edge offsets and antialiasing. Oversized
+// radii and small windows fall back rather than guessing their interior.
+static bool blur_shape_interior(struct wlr_box* box, const struct fx_corner_fradii* corners) {
+  float radius =
+      fmaxf(fmaxf(corners->top_left, corners->top_right), fmaxf(corners->bottom_left, corners->bottom_right));
+  if (!isfinite(radius) || radius + 2.0F >= fminf(box->width, box->height) / 2.0F) {
+    return false;
+  }
+  int inset = (int)ceilf(fmaxf(radius, 0.0F)) + 2;
+  box->x += inset;
+  box->y += inset;
+  box->width -= 2 * inset;
+  box->height -= 2 * inset;
+  return box->width > 0 && box->height > 0;
+}
+
+// Keep the original texture coordinates on both draws. Only their disjoint
+// pixel regions differ, so pixels on the split cannot be blended twice.
+static bool
+render_blur_cached_interior(struct fx_gles_render_pass* pass, const struct fx_render_texture_options* options) {
+  if (fx_corner_fradii_is_empty(&options->corners) && !clipped_fregion_is_valid(&options->clipped_region)) {
+    return false;
+  }
+  struct wlr_box inner = options->clip_box != NULL ? *options->clip_box : options->base.dst_box;
+  if (!blur_shape_interior(&inner, &options->corners)) {
+    return false;
+  }
+  if (clipped_fregion_is_valid(&options->clipped_region)) {
+    struct wlr_box clipped = options->clipped_region.area;
+    if (!options->clipped_region.inside
+        || !blur_shape_interior(&clipped, &options->clipped_region.corners)
+        || !wlr_box_intersection(&inner, &inner, &clipped)) {
+      return false;
+    }
+  }
+  pixman_region32_t visible, interior, edges;
+  pixman_region32_init_rect(
+      &visible, options->base.dst_box.x, options->base.dst_box.y, options->base.dst_box.width,
+      options->base.dst_box.height
+  );
+  if (options->base.clip != NULL) {
+    pixman_region32_intersect(&visible, &visible, options->base.clip);
+  }
+  pixman_region32_init(&interior);
+  pixman_region32_intersect_rect(&interior, &visible, inner.x, inner.y, inner.width, inner.height);
+  if (!pixman_region32_not_empty(&interior)) {
+    pixman_region32_fini(&interior);
+    pixman_region32_fini(&visible);
+    return false;
+  }
+  pixman_region32_init(&edges);
+  pixman_region32_subtract(&edges, &visible, &interior);
+  struct fx_render_texture_options draw = *options;
+  draw.base.clip = &interior;
+  draw.corners = (struct fx_corner_fradii){0};
+  draw.clipped_region = (struct clipped_fregion){0};
+  {
+    TRACY_SCOPE_BOTH(pass->buffer->renderer, "blur cached interior");
+    fx_render_pass_add_texture(pass, &draw);
+  }
+  if (pixman_region32_not_empty(&edges)) {
+    TRACY_SCOPE_BOTH(pass->buffer->renderer, "blur cached edges");
+    draw = *options;
+    draw.base.clip = &edges;
+    fx_render_pass_add_texture(pass, &draw);
+  }
+  pixman_region32_fini(&edges);
+  pixman_region32_fini(&interior);
+  pixman_region32_fini(&visible);
+  return true;
+}
+
 void fx_render_pass_add_blur(struct fx_gles_render_pass* pass, struct fx_render_blur_pass_options* fx_options) {
   if (fx_options->blur_data == NULL || fx_options->blur_strength <= 0.0F) {
     return;
@@ -3475,7 +3548,12 @@ void fx_render_pass_add_blur(struct fx_gles_render_pass* pass, struct fx_render_
     // since we're capturing from the fbo, transform will always be normal
     tex_options->base.transform = WL_OUTPUT_TRANSFORM_NORMAL;
     tex_options->clipped_region = fx_options->clipped_region;
-    fx_render_pass_add_texture(pass, tex_options);
+    const bool split_interior =
+        cached_full && renderer->split_blur_interior && render_blur_cached_interior(pass, tex_options);
+    TRACY_ZONE_TEXT_f("Blur Interior Split Used: %d", split_interior);
+    if (!split_interior) {
+      fx_render_pass_add_texture(pass, tex_options);
+    }
   }
 
   wlr_texture_destroy(&blur_texture->wlr_texture);
