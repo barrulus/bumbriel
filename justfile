@@ -233,7 +233,7 @@ rebuild m=mode: (clean m) (build m)
 
 # Build before logging out, or let profile-screen build from the VT.
 profile-screen-build:
-    meson setup build-profile --reconfigure --buildtype=release -Dtracy=enabled -Dtests=enabled -Dharness=enabled -Ddebug=true -Dc_args=-fno-omit-frame-pointer -Dcpp_args=-fno-omit-frame-pointer
+    meson setup build-profile --reconfigure --clearcache -Dpkg_config_path="$PKG_CONFIG_PATH" --buildtype=release -Dtracy=enabled -Dtests=enabled -Dharness=enabled -Ddebug=true -Dc_args=-fno-omit-frame-pointer -Dcpp_args=-fno-omit-frame-pointer
     meson compile -C build-profile umbriel tests/fractional-client
 
 # Run inside `nix develop .#profile`; native mode requires a logged-in Linux VT.

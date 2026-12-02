@@ -652,7 +652,15 @@ stop_instance() {
   fi
 
   local status=0
-  kill -TERM "$SERVER_PID" 2>/dev/null || true
+  # Tracy can start worker threads before Wayland blocks termination signals.
+  # Profiling builds can request the same clean shutdown through IPC instead;
+  # ordinary checks retain signal-based shutdown coverage.
+  if [[ ${CHECK_SHUTDOWN:-signal} == ipc ]] && kill -0 "$SERVER_PID" 2>/dev/null; then
+    "$BINARY" msg session-quit skip-confirmation > "$RUNTIME_DIR/shutdown.log" 2>&1 \
+      || kill -TERM "$SERVER_PID" 2>/dev/null || true
+  else
+    kill -TERM "$SERVER_PID" 2>/dev/null || true
+  fi
   # Bash announces an async job that died from a signal on its own stderr when
   # it reaps one, which is this harness's own report to make.
   { wait "$SERVER_PID" || status=$?; } 2>/dev/null

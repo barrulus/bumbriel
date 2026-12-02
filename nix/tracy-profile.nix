@@ -44,7 +44,7 @@ let
       Name: tracy
       Description: Enabled on-demand Tracy client for Umbriel
       Version: ${pkgs.tracy.version}
-      Libs: -L$out/lib -lTracyClient -lpthread -ldl
+      Libs: -L$out/lib -lTracyClient -lstdc++ -lpthread -ldl
       Cflags: -I$out/include/tracy
       EOF
     '';
