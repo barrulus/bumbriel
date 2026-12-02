@@ -94,7 +94,16 @@ def native_preflight():
         raise RuntimeError('Stop the graphical session/display manager before measuring: ' + ', '.join(competing))
 
 
-def config_text(output, mode, blur):
+WORKLOADS = {
+    "baseline": (False, 1.0),
+    "transparency": (False, 0.85),
+    "blur": (True, 1.0),
+    "combined": (True, 0.85),
+}
+
+
+def config_text(output, mode, workload):
+    blur, opacity = WORKLOADS[workload]
     text = f'''[general]
 autostart = []
 show_cheatsheet = false
@@ -138,8 +147,7 @@ curve = "0.25,0.05,0.5,1.0"
 '''
     for case in CASES[1:]:
         text += f'\n[effects.preset.{case}]\nkind = "screen"\nshader = "{case}.glsl"\n'
-    if blur:
-        text += '\n[[window_rule]]\nopacity = 0.85\nblur = true\n'
+    text += f'\n[[window_rule]]\nopacity = {opacity}\nblur = {str(blur).lower()}\n'
     return text
 
 
@@ -154,9 +162,14 @@ def main():
     parser.add_argument('--ignore-pci', action='append', default=[], help='Exclude a GPU by PCI address, e.g. 0000:01:00.0')
     parser.add_argument('--repeats', type=int, default=3)
     parser.add_argument('--slides', type=int, default=20)
-    parser.add_argument('--blur', action='store_true', help='Separate workload with cached blur and 0.85 opacity')
+    workload_group = parser.add_mutually_exclusive_group()
+    workload_group.add_argument('--workload', choices=WORKLOADS, default='baseline',
+                                help='Independent blur/opacity controls (default: baseline)')
+    workload_group.add_argument('--blur', action='store_true',
+                                help='Legacy alias for --workload combined (blur AND 0.85 opacity)')
     parser.add_argument('--smoke-headless', action='store_true', help='Validate orchestration only; NOT a GPU benchmark')
     args = parser.parse_args()
+    workload = "combined" if args.blur else args.workload
     if args.repeats < 1 or args.slides < 2 or args.slides % 2:
         parser.error('repeats must be positive; slides must be a positive even number >= 2')
     if not re.fullmatch(r'\d+x\d+@\d+(?:\.\d+)?', args.mode):
@@ -176,7 +189,7 @@ def main():
         shutil.copyfile(shader, results / shader.name)
     output = 'HEADLESS-1' if args.smoke_headless else args.output
     config = results / 'config.toml'
-    text = config_text(output, args.mode, args.blur)
+    text = config_text(output, args.mode, workload)
     if args.ignore_pci:
         text += '\n[drm]\nignored_pci_addresses = ' + json.dumps(args.ignore_pci) + '\n'
     config.write_text(text)
@@ -204,6 +217,8 @@ def main():
     if validation.returncode:
         raise RuntimeError(f'Invalid benchmark configuration; see {results}/validation.log')
     metadata = {'git_revision': subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip(),
+                'workload': workload, 'blur_enabled': WORKLOADS[workload][0],
+                'window_opacity': WORKLOADS[workload][1],
                 'kernel': os.uname().release, 'argv': sys.argv, 'smoke_only': args.smoke_headless,
                 'binary_sha256': hashlib.sha256(binary.read_bytes()).hexdigest(),
                 'clock_ticks_per_second': os.sysconf('SC_CLK_TCK'),

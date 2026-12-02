@@ -27,11 +27,25 @@ nix develop .#profile --command python3 tools/profile-screen/run.py --output eDP
 
 The native test requires exactly one enabled output and verifies the actual mode. Disconnect extra monitors. By default it requires `Intel` in the renderer name; use `--expect-renderer AMD` or another explicit substring for other hardware. On hybrid hardware, `--ignore-pci 0000:01:00.0` excludes the discrete GPU from this test session if necessary. Use `--render-node /dev/dri/by-path/pci-0000:00:02.0-render` to select Intel explicitly where appropriate. Confirm the recorded renderer before comparing results.
 
-A separate run adds cached blur and window opacity 0.85:
+Run the four independent workload controls (each tests all four screen-shader cases):
 
 ```sh
-nix develop .#profile --command python3 tools/profile-screen/run.py --blur
+nix develop .#profile --command python3 tools/profile-screen/run.py --workload baseline
+nix develop .#profile --command python3 tools/profile-screen/run.py --workload transparency
+nix develop .#profile --command python3 tools/profile-screen/run.py --workload blur
+nix develop .#profile --command python3 tools/profile-screen/run.py --workload combined
 ```
+
+| Workload | Cached blur | Window opacity |
+| --- | --- | --- |
+| baseline (default) | Off | 1.0 |
+| transparency | Off | 0.85 |
+| blur | On | 1.0 |
+| combined | On | 0.85 |
+
+**Client-declared opaque windows suppress their surface blur nodes.** This fixture paints opaque content but uses ARGB buffers without declaring an opaque region, so the `blur` workload still executes blur at window opacity 1.0 (confirmed in its smoke trace). It isolates blur without compositor-applied window transparency; it does not represent an opaque-region-optimized application. Compare `transparency` against `baseline` for transparency's cost, and `combined` against `transparency` for blur's incremental cost at identical opacity. Blur radius 3, two passes, and caching stay fixed. Every result records the workload, blur setting, and opacity in `metadata.json`.
+
+The existing `--blur` flag remains an alias for `--workload combined`, preserving the meaning of earlier captures. It cannot be combined with `--workload`. The `~/umbriel-harness` launcher forwards these options unchanged.
 
 Default duration is about three minutes, plus capture finalization/export. `--repeats 5 --slides 40` gives longer measurements. Slides must be even so every phase starts from the same workspace. `--results /absolute/new/directory` chooses a destination; existing directories are rejected to prevent overwriting traces.
 

@@ -22,6 +22,17 @@ export = load('export')
 
 
 class ProfileTest(unittest.TestCase):
+    def test_workloads_vary_blur_and_opacity_independently(self):
+        import tomllib
+        expected = {'baseline': (False, 1.0), 'transparency': (False, 0.85),
+                    'blur': (True, 1.0), 'combined': (True, 0.85)}
+        for workload, (blur, opacity) in expected.items():
+            with self.subTest(workload=workload):
+                config = tomllib.loads(run.config_text('eDP-1', '1920x1080@144', workload))
+                self.assertEqual(config['appearance']['blur']['enabled'], blur)
+                self.assertEqual(config['window_rule'], [{'opacity': opacity, 'blur': blur}])
+                self.assertEqual(config['appearance']['blur']['passes'], 2)
+
     def test_marker_request_includes_optional_args_and_propagates_errors(self):
         with tempfile.TemporaryDirectory() as directory:
             path = str(Path(directory) / 'ipc')
