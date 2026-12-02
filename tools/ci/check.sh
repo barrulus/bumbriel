@@ -4,6 +4,7 @@ set -euo pipefail
 # Mesa's software flag alone still lets the compositor try to open a DRM node.
 export WLR_RENDERER_FORCE_SOFTWARE=1
 export LIBGL_ALWAYS_SOFTWARE=1
+export __EGL_VENDOR_LIBRARY_FILENAMES="${UMBRIEL_CI_EGL_VENDOR:?Run this script inside nix develop}"
 mode=${1:-debug}
 coverage=${2:-smoke}
 case "$mode" in debug|asan) ;; *) echo "Unknown build mode: $mode" >&2; exit 2 ;; esac

@@ -40,6 +40,10 @@ pkgs.mkShell {
     xwayland
   ];
 
+  # CI must find the locked Mesa driver on non-NixOS runners as well. The CI
+  # entry point opts into it; ordinary development keeps the host GPU drivers.
+  UMBRIEL_CI_EGL_VENDOR = "${pkgs.mesa}/share/glvnd/egl_vendor.d/50_mesa.json";
+
   shellHook = ''
     echo " Umbriel dev-shell | 'just --list' to see available tasks"
   '';
