@@ -1626,6 +1626,18 @@ namespace umbriel {
     return nlohmann::json{{"ok", {{"tracy_enabled", tracy}, {"outputs", std::move(outputs)}}}};
   }
 
+  nlohmann::json IpcCommands::blurCacheRefresh(Server& server, IpcArgs args) {
+    if (!args.empty()) {
+      return nlohmann::json{{"err", "expected no arguments"}};
+    }
+    const auto partial = fx_renderer_partial_blur_update_count(server.renderer());
+    for (const auto& output : server.outputs()) {
+      output->markBlurBackgroundDirty();
+      output->scheduleFullFrame();
+    }
+    return nlohmann::json{{"ok", {{"partial_updates", partial}}}};
+  }
+
   nlohmann::json IpcCommands::screenOutputDirect(Server& server, IpcArgs args) {
     if (!onOrOff(args)) {
       return nlohmann::json{{"err", "expected on or off"}};
@@ -1779,6 +1791,8 @@ namespace umbriel {
        IpcCommandGroup::Harness, true, &IpcCommands::animationCaptureFail, nullptr},
       {"presentation-samples", "<start|stop>", "record bounded presentation samples without Tracy (harness only)",
        IpcCommandGroup::Harness, true, &IpcCommands::presentationSamples, nullptr},
+      {"blur-cache-refresh", "", "force full blur cache rebuild for image comparison (harness only)",
+       IpcCommandGroup::Harness, false, &IpcCommands::blurCacheRefresh, nullptr, 35},
       {"screen-output-direct", "<on|off>", "toggle direct SDR screen output and wait for a frame (harness only)",
        IpcCommandGroup::Harness, true, &IpcCommands::screenOutputDirect, nullptr, 35},
       {"blur-composite-split", "<on|off>",

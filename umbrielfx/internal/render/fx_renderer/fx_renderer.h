@@ -306,8 +306,11 @@ struct fx_renderer {
   bool fail_animation_capture_for_test;
   // Set only through fx_renderer_split_blur_composite_for_test.
   bool split_blur_composite_for_test;
-  // Opt-in profiling experiment; retain the completed full-resolution blur.
+  // Default production policies; environment switches preserve profiling controls.
+  uint64_t partial_blur_update_count;
+  bool partial_blur_updates;
   bool retain_scratch;
+  // Opt-in profiling experiments.
   bool cache_full_blur;
   bool split_blur_interior;
   bool direct_screen_output;

@@ -3714,14 +3714,41 @@ bool fx_render_pass_add_optimized_blur(
   TRACY_ZONE_TEXT_f("\tSaturation: %f", fx_options->blur_data->saturation);
   push_fx_debug(renderer);
 
-  pixman_region32_t clip;
-  pixman_region32_init_rect(&clip, dst_box.x, dst_box.y, dst_box.width, dst_box.height);
-
-  pass->fx_offscreen_buffers->optimized_full_blur_valid = false;
-
-  // Render the half-resolution blur into optimized_blur_buffer so consumers
-  // fuse the final upsample without storing a full-resolution copy.
   struct fx_offscreen_buffers* fbos = pass->fx_offscreen_buffers;
+  const int width = pass->buffer->buffer->width, height = pass->buffer->buffer->height;
+  const bool partial = renderer->partial_blur_updates
+      && fx_options->cache_damage != NULL
+      && optimized_blur_usable(pass, fbos)
+      && pass->animation_depth == 0
+      && (!renderer->cache_full_blur
+          || (fbos->optimized_full_blur_valid
+              && offscreen_buffer_matches(pass, fbos->optimized_full_blur_buffer, width, height)))
+      && (pass->skip_optimized_no_blur
+          || offscreen_buffer_matches(pass, fbos->optimized_no_blur_buffer, width, height));
+  struct blur_data effective_blur = blur_data_apply_strength(fx_options->blur_data, fx_options->blur_strength);
+  pixman_region32_t write_clip;
+  if (partial) {
+    init_blur_damage_region(&write_clip, fx_options->cache_damage, NULL, &effective_blur, width, height);
+  } else {
+    pixman_region32_init_rect(&write_clip, dst_box.x, dst_box.y, dst_box.width, dst_box.height);
+  }
+  // Scratch pass edges are not reliable output. Compute an extra kernel halo,
+  // then copy only the valid output plus its half-resolution sampling halo
+  // into persistent caches, preserving all other pixels.
+  pixman_region32_t clip;
+  init_blur_damage_region(&clip, &write_clip, NULL, &effective_blur, width, height);
+  if (partial) {
+    renderer->partial_blur_update_count++;
+  }
+  TRACY_ZONE_TEXT_f("Partial Cache Update: %d", partial);
+  const pixman_box32_t* write_bounds = pixman_region32_extents(&write_clip);
+  TRACY_ZONE_TEXT_f(
+      "Cache Write Bounds: %d,%d %dx%d", write_bounds->x1, write_bounds->y1, write_bounds->x2 - write_bounds->x1,
+      write_bounds->y2 - write_bounds->y1
+  );
+  (void)write_bounds;
+  fbos->optimized_full_blur_valid = false;
+
   const int half_w = blur_level_dim(pass->buffer->buffer->width, 2);
   const int half_h = blur_level_dim(pass->buffer->buffer->height, 2);
   if (!optimized_buffers_fit(pass, fbos)) {
@@ -3756,10 +3783,9 @@ bool fx_render_pass_add_optimized_blur(
   if (fx_buffer != NULL) {
     // Include the Down/Up-sample kernel halo around dst_box so fused/split
     // consumers and partial-strength re-blurs near dst_box edges have valid neighbors.
-    struct blur_data effective_blur = blur_data_apply_strength(fx_options->blur_data, fx_options->blur_strength);
     pixman_region32_t expanded_clip;
     init_blur_damage_region(
-        &expanded_clip, &clip, NULL, &effective_blur, pass->buffer->buffer->width, pass->buffer->buffer->height
+        &expanded_clip, &write_clip, NULL, &effective_blur, pass->buffer->buffer->width, pass->buffer->buffer->height
     );
 
     pixman_region32_t half_clip;
@@ -3783,7 +3809,7 @@ bool fx_render_pass_add_optimized_blur(
         upsample.blur_data = &effective_blur;
         upsample.tex_options.base.transform = WL_OUTPUT_TRANSFORM_NORMAL;
         upsample.tex_options.base.filter_mode = WLR_SCALE_FILTER_BILINEAR;
-        upsample.tex_options.base.clip = &expanded_clip;
+        upsample.tex_options.base.clip = &write_clip;
         render_blur_segments(
             pass, &upsample, &renderer->shaders.blur2, &renderer->shaders.blur2_with_effects, 2, 1, &full_bounds, full
         );
@@ -3801,6 +3827,7 @@ bool fx_render_pass_add_optimized_blur(
   }
 
   pixman_region32_fini(&clip);
+  pixman_region32_fini(&write_clip);
 
   pop_fx_debug(renderer);
   TRACY_BOTH_ZONES_END;

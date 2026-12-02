@@ -65,6 +65,34 @@ static bool test_scratch_pool_eviction(struct fixture* fixture) {
     ok &= check(rendered, "intermittent blur rendered");
     ok &= check(reused.alloc_count == s2.alloc_count, "intermittent blur reused retained scratch");
     ok &= check(reused.live_scratch_bytes == s2.live_scratch_bytes, "retention did not grow scratch pool");
+    struct wlr_egl_context previous;
+    ok &= check(wlr_egl_make_current(fx_get_renderer(fixture->renderer)->egl, &previous), "scratch budget context");
+    struct fx_offscreen_buffers* pool = fx_offscreen_buffers_lookup(fixture->output);
+    for (int i = 0; i < 10; i++) {
+      struct fx_framebuffer* scratch = fx_scratch_acquire(pool, 1024 + i, 1024, DRM_FORMAT_XBGR8888);
+      ok &= check(scratch != NULL, "size churn scratch allocated");
+      fx_scratch_release(pool, scratch);
+    }
+    // Hold one lease across retirement: budget enforcement must never evict it.
+    struct fx_framebuffer* leased = fx_scratch_acquire(pool, 1100, 1024, DRM_FORMAT_XBGR8888);
+    ok &= check(leased != NULL, "active lease allocated");
+    for (int i = 0; i < 3; i++) {
+      fx_scratch_end_frame(pool, FX_OFFSCREEN_IDLE_FRAME_LIMIT);
+    }
+    uint64_t idle_bytes = 0;
+    bool lease_present = false;
+    for (size_t i = 0; i < pool->scratch.count; i++) {
+      const struct fx_scratch_entry* entry = &pool->scratch.entries[i];
+      lease_present |= entry->fb == leased && entry->in_use;
+      if (!entry->in_use) {
+        idle_bytes += fx_framebuffer_bytes(entry->fb);
+      }
+    }
+    ok &= check(idle_bytes <= 32 * 1024 * 1024, "extended idle scratch stays within budget");
+    ok &= check(lease_present, "budget preserves active scratch leases");
+    fx_scratch_release(pool, leased);
+    fx_scratch_end_frame(pool, FX_OFFSCREEN_IDLE_FRAME_LIMIT);
+    wlr_egl_restore_context(&previous);
   }
 
   // Disable blur and render 2 idle frames (with a tiny bg color change so passes execute).
@@ -160,6 +188,35 @@ static bool test_persistent_cache_eviction(struct fixture* fixture) {
   return ok;
 }
 
+static bool test_blur_damage_accumulation(void) {
+  struct wlr_scene* scene = wlr_scene_create();
+  if (!check(scene != NULL, "damage test scene")) {
+    return false;
+  }
+  struct wlr_scene_optimized_blur* blur = wlr_scene_optimized_blur_create(&scene->tree, 400, 300);
+  bool ok = check(blur != NULL, "damage test marker");
+  if (blur != NULL) {
+    pixman_region32_t damage;
+    pixman_region32_init_rect(&damage, 11, 17, 7, 9);
+    wlr_scene_optimized_blur_mark_damage(blur, &damage);
+    pixman_region32_translate(&damage, 200, 100);
+    wlr_scene_optimized_blur_mark_damage(blur, &damage);
+    ok &= check(blur->dirty && blur->partial_damage, "partial updates accumulate");
+    ok &= check(
+        pixman_region32_contains_point(&blur->damage, 12, 18, NULL)
+            && pixman_region32_contains_point(&blur->damage, 212, 118, NULL),
+        "both updates preserved"
+    );
+    ok &= check(!pixman_region32_contains_point(&blur->damage, 100, 100, NULL), "unaffected pixels excluded");
+    wlr_scene_optimized_blur_mark_dirty(blur);
+    wlr_scene_optimized_blur_mark_damage(blur, &damage);
+    ok &= check(blur->dirty && !blur->partial_damage, "full invalidation dominates later partial updates");
+    pixman_region32_fini(&damage);
+  }
+  wlr_scene_node_destroy(&scene->tree.node);
+  return ok;
+}
+
 int main(int argc, char** argv) {
   if (argc != 2) {
     fprintf(stderr, "usage: %s <case>\n", argv[0]);
@@ -174,7 +231,10 @@ int main(int argc, char** argv) {
 
   (void)create_output_buffer;
   bool ok = false;
-  if (strcmp(argv[1], "scratch-pool-eviction") == 0) {
+  if (strcmp(argv[1], "blur-damage-accumulation") == 0) {
+    ok = test_blur_damage_accumulation();
+  } else if (strcmp(argv[1], "scratch-pool-eviction") == 0) {
+    fx_get_renderer(fixture.renderer)->retain_scratch = false;
     ok = test_scratch_pool_eviction(&fixture);
   } else if (strcmp(argv[1], "scratch-pool-retention") == 0) {
     fx_get_renderer(fixture.renderer)->retain_scratch = true;

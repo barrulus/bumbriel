@@ -24,6 +24,14 @@ suite = load('validation_suite')
 
 
 class ProfileTest(unittest.TestCase):
+    def test_partial_suite_keeps_retention_enabled(self):
+        plan = suite.build_plan(partial=True)
+        self.assertEqual(len(plan), 8)
+        self.assertTrue(all(r['optimized'] and r['retain_scratch'] for r in plan))
+        for background in ['changing', 'small-updates']:
+            self.assertEqual([r['partial_blur'] for r in plan if r['background'] == background],
+                             [False, True, True, False])
+
     def test_scratch_suite_isolates_retention(self):
         plan = suite.build_plan(scratch=True)
         self.assertEqual(len(plan), 8)
