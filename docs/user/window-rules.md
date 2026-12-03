@@ -9,7 +9,7 @@ match.app_id = "^firefox$"
 default_workspace = 2
 ```
 
-The keys are grouped by what they change: [Placement rules](window-rules-placement.md), [Appearance rules](window-rules-appearance.md), and [Behavior rules](window-rules-behavior.md).
+The keys are grouped by what they change: [Placement rules](window-rules-placement.md), [Appearance rules](window-rules-appearance.md), [Behavior rules](window-rules-behavior.md), and [Animation rules](window-rules-animation.md).
 
 ## How rules combine
 
@@ -33,6 +33,7 @@ The keys are grouped by what they change: [Placement rules](window-rules-placeme
 | Tune a game: VRR, tearing, pointer    | `vrr`, `tearing`, `confine_pointer`         | [Behavior](window-rules-behavior.md#games)                                       |
 | Keep shortcuts in a virtual machine   | `allow_shortcuts_inhibit`                   | [Behavior](window-rules-behavior.md#keep-compositor-shortcuts)                   |
 | Hide a window from screen sharing     | `block_capture`                             | [Behavior](window-rules-behavior.md#hide-a-window-from-screenshots)              |
+| Animate one app or kind differently   | `animation.windows_in.style`                | [Animation](window-rules-animation.md)                                           |
 
 ## Match windows
 
