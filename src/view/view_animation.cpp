@@ -880,7 +880,7 @@ namespace umbriel {
     const std::string* dimEffect = animationEffectOverride(AnimationEvent::DimUnfocused);
     const std::string* inEffect = m_inScratchpad ? nullptr : animationEffectOverride(AnimationEvent::WindowsIn);
     const std::string* borderEffectOverride = animationEffectOverride(AnimationEvent::Border);
-    const bool inSlide = !m_inScratchpad && m_windowsInSlide;
+    const bool inBuiltinFade = !m_inScratchpad && m_windowsInBuiltinFade;
     if (m_posX.animating() || m_posY.animating() || m_presentation.animating()) {
       const auto& movement = m_posX.animating() ? m_posX : (m_posY.animating() ? m_posY : m_presentation.animation());
       bindAnimationEffect(&target->node, AnimationEvent::WindowsMove, movement, 0.0F, moveEffect);
@@ -968,7 +968,7 @@ namespace umbriel {
     bindAnimationEffect(&target->node, AnimationEvent::DimUnfocused, m_focusDim, 0.0F, dimEffect);
     bindAnimationEffect(
         &target->node, m_inScratchpad ? AnimationEvent::Scratchpad : AnimationEvent::WindowsIn, m_fade, 0.0F, inEffect,
-        inSlide
+        inBuiltinFade
     );
     wlr_scene_node_set_animation(
         &target->node, static_cast<unsigned>(m_inScratchpad ? AnimationEvent::WindowsIn : AnimationEvent::Scratchpad),
