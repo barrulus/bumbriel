@@ -15,6 +15,7 @@
   pixman,
   cairo,
   libpng,
+  librsvg,
   pango,
   libGL,
   libdrm,
@@ -69,6 +70,7 @@ stdenv.mkDerivation {
     jemalloc
     cairo
     libpng
+    librsvg
     pango
   ];
 

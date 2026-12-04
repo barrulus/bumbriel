@@ -43,6 +43,7 @@ hover_raise_delay_ms = 0
 
 ```toml
 [input.cursor]
+backend = "xcursor"
 theme = ""
 size = 24
 hardware_cursor = true
@@ -53,22 +54,89 @@ hide_timeout_ms = 0
 hide_on_touch = true
 ```
 
-| Key                | Default | Description                                                       |
-| ------------------ | ------- | ----------------------------------------------------------------- |
-| `theme`            | `""`    | Xcursor theme; empty uses the environment default.                |
-| `size`             | `24`    | Cursor size in logical pixels, 1 to 512.                          |
-| `hardware_cursor`  | `true`  | Use a hardware cursor plane when available.                       |
-| `follows_focus`    | `false` | Move the cursor to the window focused from the keyboard.          |
-| `warp_on_open`     | `false` | Move the cursor to a new window that takes focus as it opens.     |
-| `hide_when_typing` | `false` | Hide the cursor after a non-modifier key press.                   |
-| `hide_timeout_ms`  | `0`     | Hide after this many idle milliseconds, up to 3600000; `0` never. |
-| `hide_on_touch`    | `true`  | Hide the cursor while using the touchscreen.                      |
+| Key                | Default     | Description                                                                                              |
+| ------------------ | ----------- | -------------------------------------------------------------------------------------------------------- |
+| `backend`          | `"xcursor"` | Cursor image backend: `"xcursor"` or `"svg"`.                                                            |
+| `theme`            | `""`        | Xcursor theme name, or SVG theme directory with `backend = "svg"`; empty uses the default Xcursor theme. |
+| `size`             | `24`        | Cursor size in logical pixels, 1 to 512.                                                                 |
+| `hardware_cursor`  | `true`      | Use a hardware cursor plane when available.                                                              |
+| `follows_focus`    | `false`     | Move the cursor to the window focused from the keyboard.                                                 |
+| `warp_on_open`     | `false`     | Move the cursor to a new window that takes focus as it opens.                                            |
+| `hide_when_typing` | `false`     | Hide the cursor after a non-modifier key press.                                                          |
+| `hide_timeout_ms`  | `0`         | Hide after this many idle milliseconds, up to 3600000; `0` never.                                        |
+| `hide_on_touch`    | `true`      | Hide the cursor while using the touchscreen.                                                             |
 
 - Set `hardware_cursor = false` if the cursor flickers or disappears.
 - A hidden cursor releases hover, so the window under it stops showing hover state until the pointer moves. Games that lock the pointer keep it.
 - `follows_focus` moves the cursor to the window's center on keyboard focus changes, keyboard window moves, and activation from the desktop shell. New windows, an application activating one of its open windows, pointer-driven focus, gestures, and the replacement focus after a close do not move it.
 - `warp_on_open` moves the cursor to the center of a new window that takes focus as it opens, so a window opened from a launcher on another output brings the pointer along. Windows that open without focus, attached dialogs (focus goes to their parent), and windows opened while a button is held do not move it. Leave it off to keep the pointer on a dock or panel between launches.
 - `window-focus-warp <id>` always moves the cursor.
+
+If `backend` is omitted, Umbriel uses Xcursor. With `backend = "svg"`, `theme` is a path to a cursor theme directory. If it contains a `cursors_scalable/` directory, that layout is used; otherwise the directory is scanned for `<name>.svg` files.
+
+### Using an existing SVG theme
+
+Point `theme` at an icon theme that ships the KDE/GNOME `cursors_scalable` layout:
+
+```text
+my-theme/
+  index.theme
+  cursors_scalable/
+    left_ptr/
+      left_ptr.svg
+      metadata.json
+    pointer -> left_ptr
+```
+
+Each `metadata.json` is an array of frame entries with `filename`, `nominal_size`, `hotspot_x` and `hotspot_y`, and an optional `delay` in milliseconds (default 100). The SVG canvas and hotspot scale relative to `nominal_size`; the canvas can be larger than that size. Multiple entries animate automatically, each with its own geometry and hotspot. `index.theme` `Inherits` chains are not followed, so a theme must contain the cursor directories it needs.
+
+### Writing an SVG theme
+
+A native theme is a flat directory. The file stem is the cursor name, and `viewBox` sets the artwork. Aspect ratio is preserved:
+
+```text
+my-cursors/
+  theme.toml
+  left_ptr.svg
+  hand.svg
+  xterm.svg
+```
+
+Hotspots are normalized fractions of the image (0 to 1) in an optional `theme.toml`:
+
+```toml
+[theme]
+hotspot_x = 0.0
+hotspot_y = 0.0
+
+[cursor.left_ptr]
+hotspot_x = 0.11
+hotspot_y = 0.09
+```
+
+A per-cursor entry overrides the theme default. A cursor without a hotspot is skipped and falls back. Define a default hotspot and a `default.svg` or `left_ptr.svg`, which is aliased to `default`.
+
+#### Animated cursors
+
+A `[cursor.<name>]` entry can list a frame sequence instead of relying on `<name>.svg`. Frame paths are relative to the theme directory:
+
+```toml
+[cursor.watch]
+hotspot_x = 0.5
+hotspot_y = 0.5
+frames = ["watch/f00.svg", "watch/f01.svg", "watch/f02.svg"]
+delays = [100, 100, 100]   # ms per frame; optional, default 100
+```
+
+Frames share the cursor's hotspot; at least two are required. `theme.toml` also applies on top of `cursors_scalable` themes for hotspot overrides.
+
+### SVG rendering and fallback
+
+SVG artwork is rendered by librsvg, including filters it supports, such as Gaussian blur. Files must provide a viewBox or dimensions that can be resolved to pixels. External file references are unavailable; cursor animation uses the frame sequences described above. A missing or unparseable cursor falls back to the Xcursor theme selected by `XCURSOR_THEME`, or the default theme if it is unset, then to `default`; failures are logged as `cursor-svg` warnings. Compositor cursor buffers are supersampled up to a maximum of 256 pixels per dimension, so large cursors or high output scales may be less sharp.
+
+Librsvg can render even-odd holes incorrectly when a clip path contains multiple shapes. This has been observed with librsvg 2.63.4, and may make affected cursors look wrong.
+
+Native Wayland clients that draw their own cursor surfaces keep those images; clients that request a named cursor use the SVG theme. Xwayland's default cursor uses the SVG theme's first frame. X11 client cursors that pixel-match the fallback Xcursor theme are promoted to the SVG versions, including animation; other X11 cursors keep their client-rendered images.
 
 ## Move and resize with the mouse
 

@@ -210,6 +210,14 @@ numlock_toggle = true
 # up = "overview"
 # down = "overview_spread"
 
+# Cursor images come from an Xcursor theme by default. backend = "svg" instead
+# renders SVG files from the directory named by theme; names without a file
+# fall back to Xcursor.
+#
+# [input.cursor]
+# backend = "svg"
+# theme = "/home/user/.local/share/icons/my-cursors"
+
 # ==============================================================================
 # Global shortcut overrides use exact application and shortcut IDs.
 # Sessions of the same app share a key combination when they use the same

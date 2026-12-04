@@ -1084,7 +1084,7 @@ namespace umbriel {
     const auto& cursorCfg = config().input.cursor;
     const std::string cursorSize = std::to_string(cursorCfg.size);
     setenv("XCURSOR_SIZE", cursorSize.c_str(), 1);
-    if (!cursorCfg.theme.empty()) {
+    if (cursorCfg.backend == CursorBackend::Xcursor && !cursorCfg.theme.empty()) {
       setenv("XCURSOR_THEME", cursorCfg.theme.c_str(), 1);
     }
 

@@ -59,4 +59,15 @@ sed -i 's/^size = 24$/size = 48/' "$UMBRIEL_CONFIG"
 "$UMBRIEL" msg config-reload > /dev/null
 await_settings "Gdk/UnscaledDPI=122880 Gdk/WindowScalingFactor=2 Gtk/CursorThemeName=umbriel-harness Gtk/CursorThemeSize=120 Xft/DPI=245760"
 
-echo "XSETTINGS announces the native output scale and cursor theme and follows scale and cursor reloads"
+# SVG theme paths must not be published to X11 clients: they need the fallback
+# Xcursor theme selected by XCURSOR_THEME.
+readonly SVG_THEME="$UMBRIEL_RUNTIME_DIR/svg-cursors"
+mkdir -p "$SVG_THEME"
+printf '[theme]\nhotspot_x = 0\nhotspot_y = 0\n' > "$SVG_THEME/theme.toml"
+printf '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24"/></svg>\n' > "$SVG_THEME/default.svg"
+sed -i '/^\[input.cursor\]$/a backend = "svg"' "$UMBRIEL_CONFIG"
+sed -i "s|^theme = \".*\"|theme = \"$SVG_THEME\"|; s/^size = 48$/size = 24/" "$UMBRIEL_CONFIG"
+"$UMBRIEL" msg config-reload > /dev/null
+await_settings "Gdk/UnscaledDPI=122880 Gdk/WindowScalingFactor=2 Gtk/CursorThemeName=umbriel-harness Gtk/CursorThemeSize=60 Xft/DPI=245760"
+
+echo "XSETTINGS announces output scaling and the Xcursor theme, including the SVG backend's fallback"

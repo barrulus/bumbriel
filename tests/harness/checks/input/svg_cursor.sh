@@ -1,0 +1,199 @@
+#!/usr/bin/env bash
+# harness: xcursor-theme=true
+# The SVG cursor backend renders a theme directory of static SVGs through
+# librsvg. The buffer is supersampled and keeps the viewBox aspect ratio, and a
+# name the theme does not provide falls back to the Xcursor manager.
+set -euo pipefail
+
+THEME=$UMBRIEL_RUNTIME_DIR/svg-cursors
+SCALABLE=$UMBRIEL_RUNTIME_DIR/scalable-cursors
+EMPTY=$UMBRIEL_RUNTIME_DIR/empty-cursors
+POINTER=${UMBRIEL_POINTER_CLIENT:-./build-debug/tests/pointer-client}
+mkdir -p "$THEME" "$SCALABLE/cursors_scalable/left_ptr" "$EMPTY"
+
+cat > "$THEME/theme.toml" <<'EOF'
+[theme]
+hotspot_x = 0.5
+hotspot_y = 0.5
+
+[cursor.default]
+hotspot_x = 0.25
+hotspot_y = 0.75
+frames = ["default/f0.svg", "default/f1.svg"]
+delays = [60, 60]
+EOF
+
+# 48x24 viewBox: twice as wide as tall, supersampled 4x into a 192x96 buffer.
+cat > "$THEME/default.svg" <<'EOF'
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 24" width="48" height="24">
+  <rect x="1" y="1" width="46" height="22" rx="4" fill="#112233" stroke="#ffffff" stroke-width="2"/>
+</svg>
+EOF
+
+mkdir -p "$THEME/default"
+# Frame 1 is portrait: the animation swaps to a 48x96 texture at 4x.
+cat > "$THEME/default/f0.svg" <<'EOF'
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 24" width="48" height="24">
+  <rect x="1" y="1" width="46" height="22" rx="4" fill="#112233" stroke="#ffffff" stroke-width="2"/>
+</svg>
+EOF
+cat > "$THEME/default/f1.svg" <<'EOF'
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 48" width="24" height="48">
+  <rect x="1" y="1" width="22" height="46" rx="4" fill="#332211" stroke="#ffffff" stroke-width="2"/>
+</svg>
+EOF
+
+# A minimal KDE/GNOME cursors_scalable theme: per-cursor directory with an
+# SVG and metadata.json carrying the hotspot in nominal-size pixels.
+cat > "$SCALABLE/cursors_scalable/left_ptr/left_ptr.svg" <<'EOF'
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32">
+  <path d="M4 4 L28 16 L4 28 Z" fill="#00ff00" stroke="#000000" stroke-width="2"/>
+</svg>
+EOF
+cat > "$SCALABLE/cursors_scalable/left_ptr/metadata.json" <<'EOF'
+[{"filename": "left_ptr.svg", "hotspot_x": 4, "hotspot_y": 4, "nominal_size": 24}]
+EOF
+
+point_theme() {
+  sed -i "s|^theme = \".*\"|theme = \"$1\"|" "$UMBRIEL_CONFIG"
+  "$UMBRIEL" msg config-reload > /dev/null
+}
+
+cursor_state() {
+  "$UMBRIEL" cursor-state --json 2>/dev/null || true
+}
+
+await_image() {
+  local label=$1 expression=$2 state=
+  for _ in $(seq 80); do
+    state=$(cursor_state)
+    if jq -e "$expression" <<< "$state" > /dev/null 2>&1; then
+      return 0
+    fi
+    sleep 0.05
+  done
+  echo "$label did not reach the expected cursor state: ${state:-no response}"
+  return 1
+}
+
+# Switch [input.cursor] to the SVG backend. The harness config already carries
+# theme/size under [input.cursor] because xcursor-theme=true.
+sed -i '/^\[input.cursor\]$/a backend = "svg"' "$UMBRIEL_CONFIG"
+point_theme "$THEME"
+
+"$POINTER" 1280 720 move 640 360 > /dev/null
+await_image "svg cursor" '.image.texture_width == 192 and .image.texture_height == 96 and .image.render_width == 48 and .image.render_height == 24'
+
+# The two-frame default cursor cycles: the portrait second frame renders as a
+# 48x96 texture. Polling catches whichever frame is up.
+await_image "svg animation frame" '.image.texture_width == 48 and .image.texture_height == 96'
+
+# A theme directory without the requested name resolves through the Xcursor
+# manager instead, using the harness theme selected by XCURSOR_THEME.
+point_theme "$EMPTY"
+"$POINTER" 1280 720 move 641 360 > /dev/null
+await_image "xcursor fallback" '.image.texture_width == 3 and .image.texture_height == 3'
+
+# A 32x32 scalable canvas with nominal size 24 renders at 32 logical pixels.
+point_theme "$SCALABLE"
+"$POINTER" 1280 720 move 642 360 > /dev/null
+await_image "scalable cursor" '.image.texture_width == 128 and .image.texture_height == 128 and .image.render_width == 32 and .image.render_height == 32'
+
+# Starting directly in SVG mode must preserve the inherited Xcursor theme for
+# clients and subsequent cursor-manager reloads.
+STARTUP=$UMBRIEL_RUNTIME_DIR/startup
+mkdir -p "$STARTUP"
+chmod 700 "$STARTUP"
+cat > "$STARTUP/config.toml" <<EOF
+[general]
+xwayland = false
+show_cheatsheet = false
+autostart = []
+
+[input.cursor]
+backend = "svg"
+theme = "$EMPTY"
+size = 24
+EOF
+env -u WAYLAND_DISPLAY -u DISPLAY -u UMBRIEL_SOCKET -u DBUS_SESSION_BUS_ADDRESS \
+  DBUS_SYSTEM_BUS_ADDRESS="unix:path=$STARTUP/no-system-bus" \
+  XDG_RUNTIME_DIR="$STARTUP" XDG_STATE_HOME="$STARTUP/state" WLR_BACKENDS=headless \
+  WLR_LIBINPUT_NO_DEVICES=1 WLR_HEADLESS_OUTPUTS=1 \
+  "$UMBRIEL" -c "$STARTUP/config.toml" -s "printenv XCURSOR_THEME > $STARTUP/exported-theme" \
+  > "$STARTUP/server.log" 2>&1 &
+startup_pid=$!
+trap 'kill "$startup_pid" 2>/dev/null || true; wait "$startup_pid" 2>/dev/null || true' EXIT
+for _ in $(seq 100); do
+  [[ -s "$STARTUP/exported-theme" ]] && break
+  kill -0 "$startup_pid"
+  sleep 0.05
+done
+if [[ ! -s "$STARTUP/exported-theme" || $(< "$STARTUP/exported-theme") != "$XCURSOR_THEME" ]]; then
+  echo "SVG startup did not preserve the inherited Xcursor theme"
+  exit 1
+fi
+if grep -F "$EMPTY/theme.toml" "$STARTUP/server.log" > /dev/null; then
+  echo "missing optional theme.toml produced a warning"
+  exit 1
+fi
+env XDG_RUNTIME_DIR="$STARTUP" WAYLAND_DISPLAY=wayland-0 "$POINTER" 1280 720 move 640 360 > /dev/null
+printf '[theme\n' > "$EMPTY/theme.toml"
+sed -i 's/^size = 24$/size = 48/' "$STARTUP/config.toml"
+UMBRIEL_SOCKET="$STARTUP/umbriel-wayland-0.sock" "$UMBRIEL" msg config-reload > /dev/null
+if ! grep -F "ignoring invalid $EMPTY/theme.toml" "$STARTUP/server.log" > /dev/null; then
+  echo "invalid theme.toml did not produce a warning"
+  exit 1
+fi
+rm "$EMPTY/theme.toml"
+state=
+for _ in $(seq 80); do
+  state=$(UMBRIEL_SOCKET="$STARTUP/umbriel-wayland-0.sock" "$UMBRIEL" cursor-state --json)
+  jq -e '.image.texture_width == 6 and .image.texture_height == 6' <<< "$state" > /dev/null && break
+  sleep 0.05
+done
+if ! jq -e '.image.texture_width == 6 and .image.texture_height == 6' <<< "$state" > /dev/null; then
+  echo "SVG startup lost its fallback theme after reload: $state"
+  exit 1
+fi
+kill "$startup_pid"
+wait "$startup_pid"
+trap - EXIT
+
+# A configured startup environment overrides the inherited theme even though
+# it is exported after the cursor manager is constructed.
+sed -i 's/^size = 48$/size = 24/' "$STARTUP/config.toml"
+printf '\n[environment]\nXCURSOR_THEME = "%s"\n' "$XCURSOR_THEME" >> "$STARTUP/config.toml"
+rm "$STARTUP/exported-theme"
+env -u WAYLAND_DISPLAY -u DISPLAY -u UMBRIEL_SOCKET -u DBUS_SESSION_BUS_ADDRESS \
+  XCURSOR_THEME=nonexistent-startup-theme DBUS_SYSTEM_BUS_ADDRESS="unix:path=$STARTUP/no-system-bus" \
+  XDG_RUNTIME_DIR="$STARTUP" XDG_STATE_HOME="$STARTUP/state" WLR_BACKENDS=headless \
+  WLR_LIBINPUT_NO_DEVICES=1 WLR_HEADLESS_OUTPUTS=1 \
+  "$UMBRIEL" -c "$STARTUP/config.toml" -s "printenv XCURSOR_THEME > $STARTUP/exported-theme" \
+  > "$STARTUP/server.log" 2>&1 &
+startup_pid=$!
+trap 'kill "$startup_pid" 2>/dev/null || true; wait "$startup_pid" 2>/dev/null || true' EXIT
+for _ in $(seq 100); do
+  [[ -s "$STARTUP/exported-theme" ]] && break
+  kill -0 "$startup_pid"
+  sleep 0.05
+done
+if [[ ! -s "$STARTUP/exported-theme" || $(< "$STARTUP/exported-theme") != "$XCURSOR_THEME" ]]; then
+  echo "configured Xcursor theme was not exported on SVG startup"
+  exit 1
+fi
+env XDG_RUNTIME_DIR="$STARTUP" WAYLAND_DISPLAY=wayland-0 "$POINTER" 1280 720 move 640 360 > /dev/null
+state=
+for _ in $(seq 80); do
+  state=$(UMBRIEL_SOCKET="$STARTUP/umbriel-wayland-0.sock" "$UMBRIEL" cursor-state --json)
+  jq -e '.image.texture_width == 3 and .image.texture_height == 3' <<< "$state" > /dev/null && break
+  sleep 0.05
+done
+if ! jq -e '.image.texture_width == 3 and .image.texture_height == 3' <<< "$state" > /dev/null; then
+  echo "SVG cursor did not use the configured startup Xcursor theme: $state"
+  exit 1
+fi
+kill "$startup_pid"
+wait "$startup_pid"
+trap - EXIT
+
+echo "SVG cursor rendering, animation, scalable sizing, fallback, and startup work"

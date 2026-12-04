@@ -2,6 +2,7 @@
 
 #include "config/config.h"
 #include "input/cursor_internal.h"
+#include "input/cursor_svg.h"
 #include "input/event_time.h"
 #include "input/gestures.h"
 #include "input/input_capture.h"
@@ -21,6 +22,7 @@
 // clang-format off
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include "wlr.h"
 // clang-format on
 #include "workspace/workspace.h"
@@ -32,6 +34,14 @@ namespace umbriel {
     constexpr double kHotCornerExtent = 8.0;
     constexpr int kDataDragEdgeScrollTickMs = 16;
     constexpr uint32_t kDataDragEdgeScrollMaxElapsedMs = 50;
+
+    const char* xcursorThemeName(const Config::Input::Cursor& configured, bool svgBackend) {
+      if (svgBackend) {
+        const char* theme = std::getenv("XCURSOR_THEME");
+        return theme != nullptr && *theme != '\0' ? theme : nullptr;
+      }
+      return configured.theme.empty() ? nullptr : configured.theme.c_str();
+    }
 
     // Application scroll multiplier for one axis event. Touchpads use `[input.touchpad] scroll_factor` times the
     // `touchpad_scroll_factor` rule of the window under the pointer; other libinput pointers use
@@ -96,8 +106,20 @@ namespace umbriel {
     const Config::Input::Cursor& configured = config().input.cursor;
     m_xcursorTheme = configured.theme;
     m_xcursorSize = configured.size;
-    m_xcursorManager =
-        wlr_xcursor_manager_create(m_xcursorTheme.empty() ? nullptr : m_xcursorTheme.c_str(), m_xcursorSize);
+    m_cursorSvgBackend = configured.backend == CursorBackend::Svg && !configured.theme.empty();
+    const char* themeName = xcursorThemeName(configured, m_cursorSvgBackend);
+    if (m_cursorSvgBackend) {
+      for (const auto& [name, value] : config().environment.variables) {
+        if (name == "XCURSOR_THEME") {
+          themeName = value.empty() ? nullptr : value.c_str();
+          break;
+        }
+      }
+    }
+    m_xcursorManager = wlr_xcursor_manager_create(themeName, m_xcursorSize);
+    if (m_cursorSvgBackend) {
+      m_svgTheme = std::make_unique<SvgCursorTheme>(configured.theme);
+    }
 
     m_motion.notify = onMotion;
     wl_signal_add(&m_cursor->events.motion, &m_motion);
@@ -164,6 +186,9 @@ namespace umbriel {
     if (m_hideTimer != nullptr) {
       wl_event_source_remove(m_hideTimer);
     }
+    if (m_svgAnimTimer != nullptr) {
+      wl_event_source_remove(m_svgAnimTimer);
+    }
     if (m_sceneRefocusIdle != nullptr) {
       wl_event_source_remove(m_sceneRefocusIdle);
     }
@@ -220,20 +245,25 @@ namespace umbriel {
     updateHideTimer();
     cancelHotCorner();
     updateHotCorner();
-    if (configured.theme == m_xcursorTheme && configured.size == m_xcursorSize) {
+    const bool svgBackend = configured.backend == CursorBackend::Svg && !configured.theme.empty();
+    if (configured.theme == m_xcursorTheme && configured.size == m_xcursorSize && svgBackend == m_cursorSvgBackend) {
       return;
     }
 
     wlr_xcursor_manager* manager =
-        wlr_xcursor_manager_create(configured.theme.empty() ? nullptr : configured.theme.c_str(), configured.size);
+        wlr_xcursor_manager_create(xcursorThemeName(configured, svgBackend), configured.size);
     if (manager == nullptr) {
       return;
     }
+    auto svgTheme = svgBackend ? std::make_unique<SvgCursorTheme>(configured.theme) : nullptr;
 
     wlr_xcursor_manager* oldManager = m_xcursorManager;
+    auto oldSvgTheme = std::move(m_svgTheme);
     m_xcursorManager = manager;
+    m_svgTheme = std::move(svgTheme);
     m_xcursorTheme = configured.theme;
     m_xcursorSize = configured.size;
+    m_cursorSvgBackend = svgBackend;
 
     const bool hasXwaylandClientCursor = m_clientCursorFromXwayland && m_clientCursorSurface != nullptr;
     if (hasXwaylandClientCursor) {
@@ -258,7 +288,7 @@ namespace umbriel {
     }
     // Xwayland's default cursor is a buffer of the manager's image, so it moves over before the old manager dies.
     if (Xwayland* xwayland = m_server->xwayland()) {
-      xwayland->applyCursor(manager);
+      xwayland->applyCursor(manager, m_svgTheme.get());
     }
     wlr_xcursor_manager_destroy(oldManager);
   }
@@ -324,6 +354,7 @@ namespace umbriel {
       return;
     }
     m_cursorHidden = true;
+    stopSvgAnimation();
     m_server->notePointerHover(nullptr);
     forwardEffectPointer();
     wlr_cursor_set_surface(m_cursor, nullptr, 0, 0);
