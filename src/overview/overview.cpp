@@ -713,6 +713,10 @@ namespace umbriel {
     };
     const auto update = [&](const ViewChromeAttachment* live, std::unique_ptr<ViewChromeAttachment>& preview) {
       if (live == nullptr) {
+        if (const auto* frame = dynamic_cast<const SsdFrame*>(preview.get());
+            frame != nullptr && frame->blurNode() != nullptr) {
+          card.view->effects().detachNodes(nullptr, nullptr, &frame->blurNode()->node);
+        }
         preview.reset();
         return;
       }
@@ -951,9 +955,11 @@ namespace umbriel {
         .urgent = view->urgent(),
         .fullscreen = view->scheduledFullscreen(),
     };
+    const auto* frame = dynamic_cast<const SsdFrame*>(card.frame.get());
     view->syncAnimationEffects(
         card.tree, card.border != nullptr ? &card.border->node : nullptr, &card.surfaceTree->node, &cardGate,
-        cardOutput(card), static_cast<float>(m_spread ? card.spread.scale : zoom())
+        cardOutput(card), static_cast<float>(m_spread ? card.spread.scale : zoom()), card.blur.node(),
+        frame != nullptr ? frame->blurNode() : nullptr
     );
   }
 
@@ -1259,9 +1265,12 @@ namespace umbriel {
       m_closeHoverView = nullptr;
       m_server->cursor()->overrideCursor(nullptr);
     }
+    const auto* frame = dynamic_cast<const SsdFrame*>(card->frame.get());
     card->view->effects().detachNodes(
         card->surfaceTree != nullptr ? &card->surfaceTree->node : nullptr,
-        card->border != nullptr ? &card->border->node : nullptr
+        card->border != nullptr ? &card->border->node : nullptr,
+        card->blur.node() != nullptr ? &card->blur.node()->node : nullptr,
+        frame != nullptr && frame->blurNode() != nullptr ? &frame->blurNode()->node : nullptr
     );
     for (const auto& entry : card->surfaces) {
       wl_list_remove(&entry->commit.link);
@@ -2089,6 +2098,7 @@ namespace umbriel {
     m_dragCard = nullptr;
     m_dragSourceWorkspace = nullptr;
     m_dragSourceWidth.reset();
+    m_dragSourceHeights = {};
     m_drop = {};
     m_dropWorkspaceGroup = nullptr;
     m_cardPresentationDirty = false;
@@ -2222,6 +2232,7 @@ namespace umbriel {
         m_dragCard = nullptr;
         m_dragSourceWorkspace = nullptr;
         m_dragSourceWidth.reset();
+        m_dragSourceHeights = {};
         m_drop = {};
         m_dropWorkspaceGroup = nullptr;
         m_server->cursor()->overrideCursor(nullptr);
@@ -2274,9 +2285,11 @@ namespace umbriel {
       m_drop.edge = 0;
       hideDropHint();
     }
-    // A hidden tab leaves the lifted group; the dragged window closing sends the rest back where the group was.
+    // A hidden window leaves the lifted group and the rows the tile goes back beside; the dragged window closing sends
+    // the rest back where the group was.
     if (m_dragCard != nullptr && m_dragCard->view != view) {
       std::erase(m_dragTabGroup.tabs, view);
+      std::ranges::replace(m_dragSourceHeights.views, view, nullptr);
     }
     if (m_dragCard != nullptr && m_dragCard->view == view) {
       if (!m_dragTabGroup.tabs.empty()) {
@@ -3586,10 +3599,12 @@ namespace umbriel {
     m_dragSourceColumn = -1;
     m_dragSourceRow = -1;
     m_dragSourceWidth.reset();
+    m_dragSourceHeights = {};
     m_drop = {};
     m_dropWorkspaceGroup = nullptr;
 
     if (m_dragSourceWorkspace != nullptr && view->tiled()) {
+      m_dragSourceHeights = captureColumnHeights(*m_dragSourceWorkspace, *view);
       // Lifted first, so the source position and width below are those of the group.
       m_dragTabGroup = liftTabGroup(*m_dragSourceWorkspace, *view);
       m_dragSourceColumn = m_dragSourceWorkspace->layout().columnOf(view);
@@ -3813,34 +3828,23 @@ namespace umbriel {
       }
     } else if (m_dragSourceWorkspace != nullptr && view->tiled() && m_dragSourceColumn >= 0) {
       // Cancelled or dropped on nothing: put the tile back where it came from.
-      if (m_dragSourceWorkspace->layoutMode() == LayoutMode::Stacking) {
-        m_dragSourceWorkspace->layoutAttach(view);
-      } else if (m_dragSourceWidth.has_value()) {
-        m_dragSourceWorkspace->layout().insertView(view, m_dragSourceColumn);
-        const int column = m_dragSourceWorkspace->layout().columnOf(view);
-        m_dragSourceWorkspace->layout().setWidthFraction(column, m_dragSourceWidth->fraction);
-        if (m_dragSourceWidth->fullWidth) {
-          m_dragSourceWorkspace->layout().toggleFullWidth(column);
-        }
-        view->setMaximizedState(m_dragSourceWidth->fullWidth);
-      } else if (m_dragSourceWorkspace->dwindleLayout() != nullptr) {
-        // Gap-index insert restores the exact flat position the drag removed.
-        m_dragSourceWorkspace->layout().insertView(view, m_dragSourceColumn);
-      } else if (m_dragSourceRow >= 0) {
-        m_dragSourceWorkspace->layout().insertViewIntoColumn(view, m_dragSourceColumn, m_dragSourceRow);
-      } else {
-        m_dragSourceWorkspace->layout().insertView(view, m_dragSourceColumn);
-      }
+      returnTile(
+          *m_dragSourceWorkspace, *view, m_dragSourceColumn, m_dragSourceRow, m_dragSourceWidth, m_dragSourceHeights
+      );
       m_dragSourceWorkspace->arrange(false);
     }
     if (!m_dragTabGroup.tabs.empty()) {
       landTabGroup(*view, std::exchange(m_dragTabGroup, {}), /*closing=*/false);
+    }
+    if (Workspace* landed = view->workspace(); landed != nullptr) {
+      restoreColumnHeights(*landed, *view, m_dragSourceHeights, /*animate=*/false);
     }
 
     m_dragSourceWorkspace = nullptr;
     m_dragSourceColumn = -1;
     m_dragSourceRow = -1;
     m_dragSourceWidth.reset();
+    m_dragSourceHeights = {};
     // The card moved rows and scene parents; rebuilding is cheaper to reason
     // about than rebinding its surface listeners in place.
     rebuildCard(view);

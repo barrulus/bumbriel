@@ -13,6 +13,7 @@ extern "C" {
 #include "view/floating.h"
 #include "view/presentation.h"
 #include "view/window_region.h"
+#include "xwayland/wm_icon.h"
 
 #include <algorithm>
 #include <array>
@@ -160,7 +161,8 @@ namespace umbriel {
     // `border`, and `surface`, gated by `gate` and driven by `cardOutput`.
     void syncAnimationEffects(
         wlr_scene_tree* target = nullptr, wlr_scene_node* border = nullptr, wlr_scene_node* surface = nullptr,
-        const BorderEffectGate* gate = nullptr, Output* cardOutput = nullptr, float scale = 1.0F
+        const BorderEffectGate* gate = nullptr, Output* cardOutput = nullptr, float scale = 1.0F,
+        wlr_scene_blur* backdrop = nullptr, wlr_scene_blur* titlebarBackdrop = nullptr
     );
     ViewEffects& effects() { return m_effects; }
     EffectSlot& effectSlot(EffectKind kind) { return m_effects.slot(kind); }
@@ -631,6 +633,8 @@ namespace umbriel {
     void applyXwaylandScale(double scale);
     // Reproject the X11 bounding shape after a buffer crop, scale, commit, or ShapeNotify.
     void syncXwaylandShape();
+    // Re-read the size of the X11 window's _NET_WM_ICON and announce a set or cleared icon to observers.
+    void syncXwaylandIcon();
     // An X11 length in layout units, rounded as the scene rounds the drawn surface.
     int xToLayoutLength(int length) const;
     void handleXwaylandRequestConfigure(const wlr_xwayland_surface_configure_event* event);
@@ -640,6 +644,7 @@ namespace umbriel {
     static void onXwaylandRequestActivate(wl_listener* listener, void* data);
     static void onXwaylandSetHints(wl_listener* listener, void* data);
     static void onXwaylandShapeChanged(wl_listener* listener, void* data);
+    static void onXwaylandSetIcon(wl_listener* listener, void* data);
     // Lend the shadow to the workspace's tile shadow layer while the frame is in the tiled layer, or take it back.
     void syncShadowPool();
 
@@ -811,8 +816,12 @@ namespace umbriel {
     // the fade that drives it reaches rest.
     bool openingInsetPending() const { return m_openingScale < 1.0 || m_openingSlide != 0; }
     bool openingInsetActive() const {
-      return openingInsetPending() && (tiledOpeningActive() || fullscreenOpeningActive() || floatingOpeningActive());
+      return (openingInsetPending() && (tiledOpeningActive() || fullscreenOpeningActive() || floatingOpeningActive()))
+          || minimizeInsetActive();
     }
+    // A minimize or restore fade also insets a floating window: its presented box collapses toward the bottom center of
+    // its usable area while its layout position stays where it rests.
+    bool minimizeInsetActive() const { return m_minimizeFade && !m_tiled && !layoutFullscreen(); }
     // `box` with that inset applied, else `box` itself. Both extents are at least 1.
     wlr_box openingInsetBox(const wlr_box& box) const;
     // The output box a fullscreen view rests in, carrying the scrolling column offset its workspace applies.
@@ -825,6 +834,11 @@ namespace umbriel {
     std::optional<wlr_box> openingLayoutBox() const;
     // Drop the opening inset and put the node back on its resting origin; the caller settles the presented size.
     void dropOpeningInset();
+    // Fade toward the current minimized state from wherever the window is drawn; the node stays enabled until a
+    // minimize lands.
+    void beginMinimizeFade();
+    // Stop a minimize or restore fade at rest: hidden if minimized, otherwise fully shown in its resting box.
+    void endMinimizeFade();
     // True while the border ring exists and is showing. Fullscreen keeps the
     // tree but disables it, so the pointer alone does not answer this.
     bool decorated() const;
@@ -1083,6 +1097,7 @@ namespace umbriel {
     wlr_xdg_toplevel_icon_v1* m_pendingXdgIcon = nullptr;
     bool m_hasPendingXdgIcon = false;
     std::string m_iconName;
+    std::optional<WmIconSize> m_xwaylandIconSize;
     ContentType m_contentType = ContentType::None;
     wlr_scene_tree* m_sceneTree = nullptr;
     wlr_scene_tree* m_contentTree = nullptr;
@@ -1222,6 +1237,8 @@ namespace umbriel {
     // (1.0 = none) and a slide offset in logical pixels (0 = none).
     double m_openingScale = 1.0;
     int m_openingSlide = 0;
+    // m_fade is driving a minimize or its restore rather than an opening.
+    bool m_minimizeFade = false;
     bool m_tiled = false;
     // Floating because its workspace uses stacking; tiles again when moved to a tiling layout.
     bool m_floatedByStackingLayout = false;
@@ -1325,6 +1342,7 @@ namespace umbriel {
     wl_listener m_xRequestActivate{};
     wl_listener m_xSetHints{};
     wl_listener m_xShapeChanged{};
+    wl_listener m_xSetIcon{};
     wl_listener m_setDecorations{};
     static void onSetDecorations(wl_listener* listener, void* data);
     void handleSetDecorations();

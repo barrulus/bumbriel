@@ -317,6 +317,7 @@ namespace umbriel {
           boolean("curved", &W::curved),
           real("curvature_horizontal", 0.0, 0.35, &W::curvatureHorizontal),
           real("curvature_vertical", 0.0, 0.35, &W::curvatureVertical),
+          optionalEffectField("backdrop_effect", &W::backdropEffect),
           registry::table<W>("default_floating_size", self, floatingSize),
           registry::table<W>("default_floating_size_px", self, floatingSizePx),
           registry::choice("vrr", &W::vrr, vrrModes()),
@@ -401,6 +402,9 @@ namespace umbriel {
       });
       recordRuleEffect(context, keys, "window_effect", EffectKind::Window, [&loaded, index] {
         loaded.windowRules[index].windowEffect.reset();
+      });
+      recordRuleEffect(context, keys, "backdrop_effect", EffectKind::Backdrop, [&loaded, index] {
+        loaded.windowRules[index].backdropEffect.reset();
       });
       return true;
     }

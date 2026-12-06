@@ -820,6 +820,7 @@ namespace umbriel {
     m_tiledSizeRequest.reset();
     m_layoutPresentationHeld = false;
     cancelPositionAnimation();
+    m_effects.detach();
     m_ssdFrame.reset();
     m_decoration.setBordersEnabled(false);
     m_decoration.hideEffects();
@@ -838,7 +839,6 @@ namespace umbriel {
     if (m_workspace != nullptr) {
       m_workspace->syncFloatingStack(this);
     }
-    m_effects.detach();
     m_effects.resetSlots();
     m_curvatureOverride.reset();
     m_curvatureHorizontal.snap(0);
@@ -1351,7 +1351,7 @@ namespace umbriel {
     for (wl_listener* listener :
          {&m_map, &m_unmap, &m_commit, &m_destroy, &m_requestMove, &m_requestResize, &m_requestMaximize,
           &m_requestMinimize, &m_requestFullscreen, &m_setParent, &m_setTitle, &m_setAppId, &m_xRequestConfigure,
-          &m_xRequestActivate, &m_xSetHints, &m_xShapeChanged, &m_setDecorations}) {
+          &m_xRequestActivate, &m_xSetHints, &m_xShapeChanged, &m_xSetIcon, &m_setDecorations}) {
       removeListener(*listener);
     }
     m_sceneTree->node.data = nullptr;

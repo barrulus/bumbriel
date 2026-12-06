@@ -840,6 +840,7 @@ pure_sources = files(
   'src/view/window_region.cpp',
   'src/view/drag_physics.cpp',
   'src/view/popup_constraint.cpp',
+  'src/xwayland/wm_icon.cpp',
   'src/xwayland/xsettings.cpp',
 )
 
@@ -920,6 +921,7 @@ core_sources = files(
   'src/server/actions.cpp',
   'src/server/effects.cpp',
   'src/output/output.cpp',
+  'src/output/output_zoom.cpp',
   'src/output/hdr_metadata.cpp',
   'src/output/colorimetry.cpp',
   'src/input/seat.cpp',

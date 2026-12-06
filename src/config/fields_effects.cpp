@@ -73,7 +73,7 @@ namespace umbriel {
         if (!kind) {
           warnAt(
               kindNode != nullptr ? kindNode->source() : declaration.source,
-              "ignoring {} (kind must be animation|border|frame|window|screen|cursor)", path
+              "ignoring {} (kind must be animation|border|frame|window|backdrop|screen|cursor)", path
           );
           keys.freeform();
           continue;
@@ -128,6 +128,7 @@ namespace umbriel {
           break;
         case EffectKind::Animation:
         case EffectKind::Window:
+        case EffectKind::Backdrop:
         case EffectKind::Screen:
           break;
         }
@@ -163,7 +164,7 @@ namespace umbriel {
         const auto kind = kindNode != nullptr && kindNode->is_string()
             ? parseEffectKind(kindNode->value<std::string>().value_or(""))
             : std::nullopt;
-        if (!kind || *kind == EffectKind::Animation || *kind == EffectKind::Frame) {
+        if (!kind || *kind == EffectKind::Animation || *kind == EffectKind::Frame || *kind == EffectKind::Backdrop) {
           warnAt(
               kindNode != nullptr ? kindNode->source() : declaration.source,
               "ignoring {} (kind must be border|window|screen|cursor)", path
@@ -250,7 +251,9 @@ namespace umbriel {
                   keys.push_back(std::move(description));
                 };
                 add("kind",
-                    KeyDescription("enum").withValues({"animation", "border", "frame", "window", "screen", "cursor"}));
+                    KeyDescription("enum").withValues(
+                        {"animation", "border", "frame", "window", "backdrop", "screen", "cursor"}
+                    ));
                 add("shader", KeyDescription("string").withFormat("path"));
                 add("palette", KeyDescription("bool"));
                 add("padding", KeyDescription("int").withRange(0, 1024));

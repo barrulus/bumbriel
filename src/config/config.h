@@ -617,6 +617,7 @@ namespace umbriel {
     std::optional<bool> curved;
     std::optional<double> curvatureHorizontal;
     std::optional<double> curvatureVertical;
+    std::optional<std::string> backdropEffect;
 
     // See RegexPatterns: the regexes are derived from the patterns, so equality compares the patterns alone.
     bool operator==(const WindowRule& other) const {
@@ -715,7 +716,8 @@ namespace umbriel {
           && windowEffect == other.windowEffect
           && curved == other.curved
           && curvatureHorizontal == other.curvatureHorizontal
-          && curvatureVertical == other.curvatureVertical;
+          && curvatureVertical == other.curvatureVertical
+          && backdropEffect == other.backdropEffect;
     }
   };
 
@@ -799,6 +801,7 @@ namespace umbriel {
     std::optional<bool> curved;
     std::optional<double> curvatureHorizontal;
     std::optional<double> curvatureVertical;
+    std::optional<std::string> backdropEffect;
     bool operator==(const ResolvedWindowRule&) const = default;
   };
 
@@ -1094,6 +1097,16 @@ namespace umbriel {
         bool blur = false;
         bool operator==(const Scratchpad&) const = default;
       } scratchpad;
+
+      // A floating window minimizing and restoring: it fades while shrinking to `scale` toward the bottom center of its
+      // output's usable area. Minimize has no effect slot, so there is no `effect` key.
+      struct WindowsMinimize {
+        bool enabled = true;
+        int durationMs = 250;
+        AnimationCurve curve{.easing = Easing::Spring, .spring = {.damping = 1.0, .stiffness = 1200.0}};
+        double scale = 0.5;
+        bool operator==(const WindowsMinimize&) const = default;
+      } windowsMinimize;
 
       // The shade over a window while a modal dialog is attached to it. `dim` stays without the fade when disabled.
       struct Dialogs {
