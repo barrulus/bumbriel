@@ -41,6 +41,8 @@ struct fx_gles_render_pass {
   enum wlr_color_transfer_function sdr_tf;
   GLuint output_lut;
   float output_lut_dim;
+  GLuint output_icc_lut;
+  float output_icc_lut_dim;
   pixman_region32_t updated_region;
   // A new, resized or invalidated shared composition target needs every pixel initialized.
   bool needs_full_damage;
@@ -205,7 +207,10 @@ struct fx_render_box_shadow_options {
   struct wlr_render_color color;
 };
 
+struct fx_effect_composite;
+
 struct fx_render_blur_pass_options {
+  const struct fx_effect_composite* backdrop;
   struct fx_render_texture_options tex_options;
   const struct fx_render_texture_options* mask_textures;
   size_t mask_texture_count;

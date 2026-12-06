@@ -133,7 +133,8 @@ namespace umbriel {
     addEffectReference(
         context.effectReferences, keys.qualified(key), {*node->value<std::string>(), node->source()}, kind, true,
         std::move(clear),
-        kind == EffectKind::Frame ? EffectReferenceConstraint::PresetOnly : EffectReferenceConstraint::PresetOrPool
+        (kind == EffectKind::Frame || kind == EffectKind::Backdrop) ? EffectReferenceConstraint::PresetOnly
+                                                                    : EffectReferenceConstraint::PresetOrPool
     );
   }
 

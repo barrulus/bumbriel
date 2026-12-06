@@ -547,6 +547,9 @@ namespace {
     case A::ConfigReload:
     case A::CursorHide:
     case A::CursorShow:
+    case A::ZoomIn:
+    case A::ZoomOut:
+    case A::ZoomReset:
     case A::DpmsOff:
     case A::DpmsOn:
     case A::OutputDisable:

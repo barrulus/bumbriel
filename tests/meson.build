@@ -12,6 +12,7 @@ unit_tests = [
   ['scene-clip', ['unit/scene_clip.cpp'], [wayland_server_dep]],
   ['xwayland-outputs', ['unit/xwayland_outputs.cpp'], [umbriel_core_dep]],
   ['xwayland-xsettings', ['unit/xwayland_xsettings.cpp'], []],
+  ['xwayland-wm-icon', ['unit/xwayland_wm_icon.cpp'], []],
   ['presentation', ['unit/presentation.cpp'], [umbriel_core_dep]],
   ['animation', ['unit/animation.cpp'], [umbriel_core_dep]],
   ['application-scope', ['unit/application_scope.cpp'], [umbriel_core_dep], [], ['-Wl,--wrap=umbrielCloseRange']],
@@ -297,7 +298,7 @@ toplevel_icon_client = executable(
     toplevel_icon_client_h,
     toplevel_icon_protocol_c,
   ],
-  dependencies: [wayland_client_dep, libdrm_dep],
+  dependencies: [wayland_client_dep, libdrm_dep, xcb_dep],
 )
 
 # Harness helper that unmaps its toplevel on a close request without destroying

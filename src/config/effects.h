@@ -14,7 +14,7 @@ namespace umbriel {
 
   class Section;
 
-  enum class EffectKind : std::uint8_t { Animation, Border, Frame, Window, Screen, Cursor };
+  enum class EffectKind : std::uint8_t { Animation, Border, Frame, Window, Backdrop, Screen, Cursor };
   enum class EffectSelectionPolicy : std::uint8_t { UnusedFirst, RoundRobin, Random };
   enum class EffectReferenceConstraint : std::uint8_t { PresetOnly, PresetOrPool, PoolRequired };
 

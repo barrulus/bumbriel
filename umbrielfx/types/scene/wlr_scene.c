@@ -835,6 +835,11 @@ static bool scene_node_update_iterator(
     }
   }
 
+  if (animation != NULL && animation->node == node && scene_backdrop_animation(data->effects, node) != NULL) {
+    pixman_region32_union(data->visible, data->visible, &node->visible);
+    pixman_region32_intersect(data->visible, data->visible, data->update_region);
+  }
+
   if (data->calculate_visibility) {
     pixman_region32_t opaque;
     pixman_region32_init(&opaque);
@@ -2864,7 +2869,16 @@ bool scene_node_invisible(struct wlr_scene_node* node) {
     return shadow->color[3] == 0.f;
   } else if (node->type == WLR_SCENE_NODE_BLUR) {
     struct wlr_scene_blur* blur = wlr_scene_blur_from_node(node);
-    return blur->alpha <= 0.0f || blur->strength <= 0.0f;
+    if (blur->alpha <= 0.0f) {
+      return true;
+    }
+    // A backdrop program draws at zero native strength, so only then does the addon lookup run.
+    if (blur->strength <= 0.0f) {
+      const struct scene_animation* animation = scene_animation_get(node);
+      return animation == NULL
+          || animation->shaders[FX_SLOT_WINDOW] == NULL
+          || animation->shaders[FX_SLOT_WINDOW]->kind != FX_EFFECT_BACKDROP;
+    }
   }
 
   return false;
@@ -3464,6 +3478,7 @@ static bool scene_output_render_compositions(
       *capture_failed = capture_exclusion && fx_pass->animation_failed;
     }
     wlr_output_add_software_cursors_to_render_pass(output, render_pass, &data->damage);
+    render_output_zoom(output_effects, &clean);
     if (!*capture_failed && fx_render_pass_save_effect_capture(fx_pass)) {
       fx_pass->output_buffer->effect_capture_owner = scene_output;
       // Start the display composition from the background again.
@@ -3587,6 +3602,7 @@ static bool scene_output_build_state(
       // in the draw list so it covers the blurred backdrop again afterwards.
       .cull_background = scene_output->scene->calculate_visibility
           && !transient_effects
+          && (effects == NULL || effects->backdrop == 0)
           && !is_scene_blur_enabled(&scene_output->scene->blur_data),
       .highlight_transparent_region = scene_output->scene->highlight_transparent_region,
       .fractional_scale = floor(render_data.scale) != render_data.scale,
@@ -3614,7 +3630,7 @@ static bool scene_output_build_state(
 
   struct fx_offscreen_buffers* fbos = fx_offscreen_buffers_lookup(output);
   const bool capture_exclusion = options->capture_exclusion;
-  struct scene_blur_usage blur_usage = scene_entries_classify_blur(scene_output->scene, list_data, list_len);
+  struct scene_blur_usage blur_usage = scene_entries_classify_blur(scene_output->scene, effects, list_data, list_len);
   const bool has_optimized_blur = fbos != NULL && fbos->optimized_blur_buffer != NULL && fbos->optimized_blur_valid;
   const bool has_optimized_no_blur = fbos != NULL && fbos->optimized_no_blur_buffer != NULL;
   const bool need_optimized_uncull = blur_usage.has_optimized_consumer
@@ -3860,7 +3876,7 @@ static bool scene_output_build_state(
   };
 
   const bool blur_composition = wlr_renderer_is_fx(output->renderer)
-      && is_scene_blur_enabled(&scene_output->scene->blur_data)
+      && (is_scene_blur_enabled(&scene_output->scene->blur_data) || (effects != NULL && effects->backdrop > 0))
       && (blur_samples_composition(
               scene_output, buffer, &blur_usage, pass_options.color_transform != NULL,
               unfiltered_pass || render_data.transient_effects || render_data.persistent_visible
@@ -4018,6 +4034,7 @@ static bool scene_output_build_state(
 
   if (!cursors_drawn) {
     wlr_output_add_software_cursors_to_render_pass(output, render_pass, &render_data.damage);
+    render_output_zoom(output_effects, &render_data);
   }
 
   if (blur_saved_pixels != NULL) {

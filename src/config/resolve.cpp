@@ -562,6 +562,9 @@ namespace umbriel {
       if (rule.curvatureVertical) {
         resolved.curvatureVertical = rule.curvatureVertical;
       }
+      if (rule.backdropEffect) {
+        resolved.backdropEffect = rule.backdropEffect;
+      }
       if (rule.windowEffect) {
         resolved.windowEffect = rule.windowEffect;
       }
