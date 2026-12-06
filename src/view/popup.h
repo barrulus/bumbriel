@@ -2,6 +2,7 @@
 #include "scene/surface_blur.h"
 
 #include <list>
+#include <vector>
 #include <wayland-server-core.h>
 
 struct wlr_xdg_popup;
@@ -11,9 +12,11 @@ struct wlr_scene_tree;
 namespace umbriel {
 
   class View;
+  class Server;
+
   class Popup {
   public:
-    explicit Popup(wlr_xdg_popup* popup, wlr_scene_tree* parentTree = nullptr, wlr_scene_tree* captureTree = nullptr);
+    Popup(wlr_xdg_popup* popup, wlr_scene_tree* parentTree, wlr_scene_tree* captureTree, Server* server);
     ~Popup();
     void syncCurvature();
     void detachView() { m_view = nullptr; }
@@ -21,7 +24,15 @@ namespace umbriel {
     Popup(const Popup&) = delete;
     Popup& operator=(const Popup&) = delete;
 
+    // Re-reads the blur configuration for every live popup; a popup commits no frame while a menu sits open, so a
+    // reload would otherwise leave its blur on screen.
+    static void refreshAllBlur();
+
   private:
+    static std::vector<Popup*>& livePopups();
+
+    void updateBlur();
+
     static void onCommit(wl_listener* listener, void* data);
     static void onReposition(wl_listener* listener, void* data);
     static void onConfigure(wl_listener* listener, void* data);
@@ -43,6 +54,7 @@ namespace umbriel {
     wl_listener m_ackConfigure{};
     double m_anchorX = 0, m_anchorY = 0;
     double m_pendingAnchorX = 0, m_pendingAnchorY = 0;
+    Server* m_server = nullptr;
     SurfaceBlur m_blur;
     std::list<wlr_xdg_popup_configure> m_repositions;
 
