@@ -13,7 +13,7 @@ Run CI commands through `nix develop`; `flake.lock` pins the dependencies and th
 - `nix develop --command bash tools/ci/check.sh debug full` runs the full headless suite.
 - `nix develop --command bash tools/ci/check.sh asan smoke` runs unit tests and the PR regressions with AddressSanitizer.
 
-`CI` runs on pull requests and pushes to `main`. Its `Required` job passes only when quality, regression tests, and the release package build all succeed. No workflow path filters can leave this check pending. Compilation uses ccache; the Nix store is cached separately. Diagnostic artifacts and explicit Meson skip summaries are retained for seven days.
+`CI` runs on pushes to `main` and can be started manually with `workflow_dispatch`. It does not run on pull requests. Its `Required` summary job passes only when quality, regression tests, and the release package build all succeed. Compilation uses ccache; the Nix store is cached separately. Diagnostic artifacts and explicit Meson skip summaries are retained for seven days.
 
 `Extended checks` runs weekly and on demand: the full debug harness, the ASan regression set, full clang-tidy, and the ARM64 release package. These checks do not gate ordinary PRs. The primary supported CI environment is the locked Nix environment; rolling Arch and Alpine package feeds are no longer merge gates.
 
