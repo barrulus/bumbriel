@@ -9,3 +9,4 @@ if grep -InE '[[:blank:]]+$' "${files[@]}"; then
 fi
 just format-docs-check
 just test-workflows
+just check-deps

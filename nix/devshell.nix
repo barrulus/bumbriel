@@ -14,6 +14,8 @@ pkgs.mkShell {
 
   nativeBuildInputs = with pkgs; [
     just
+    # Completion regressions need Bash built with readline and programmable completion.
+    bashInteractive
     lefthook
     actionlint
     shellcheck
