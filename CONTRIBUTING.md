@@ -19,7 +19,9 @@ Run CI commands through `nix develop`; `flake.lock` pins the dependencies and th
 
 Hosted CI selects the locked Mesa driver and software rendering. The ephemeral hosted runner grants its test user access to `/dev/udmabuf`, which wlroots needs for software-rendered buffer allocation; the tests themselves run unprivileged. DRM-dependent renderer tests retain their capability checks and report skips when suitable hardware is absent; a green hosted run does not establish GPU/HDR coverage. Run `just gpu-test` and the renderer tests on suitable hardware when changing those paths. Allocation or rendering failures on an available device remain failures, not automatic skips.
 
-The dependency baseline includes the fork's existing `view_curvature.cpp` access to the server animation clock and IPC notifications. Upstream maintainer-signing checks apply only to the upstream repository.
+The dependency baseline includes the fork's existing `view_curvature.cpp` access to the server animation clock and IPC notifications.
+
+Only `ci.yml`, `extended.yml`, and `release.yml` belong in `.github/workflows/`. Upstream authorship, signing, triage, project, and publishing workflows are not used in bumbriel. Run `tools/ci/format.sh` through `nix develop` before pushing an upstream sync: it rejects unexpected workflow files. This must happen locally because a newly pushed workflow can trigger before CI rejects it.
 
 The release workflow validates `v<VERSION>` tags and creates release notes; it does not publish binaries. CI needs no Noctalia organization app, project, or Cachix publishing credentials.
 
