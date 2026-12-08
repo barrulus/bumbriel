@@ -508,13 +508,13 @@ namespace umbriel {
       reassertRoleState();
       return;
     }
-    if (!m_mapped) {
-      handleCommit(true);
-      return;
-    }
     if (m_windowedFullscreen) {
       // A video player's own fullscreen button stays in the tile; its exit leaves windowed fullscreen.
       setWindowedFullscreen(requested);
+      return;
+    }
+    if (!m_mapped) {
+      handleCommit(true);
       return;
     }
     if (requested && !scheduledFullscreen() && resolvedRules().windowedFullscreen.value_or(false)) {

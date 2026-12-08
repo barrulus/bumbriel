@@ -147,6 +147,7 @@ namespace umbriel {
   class Workspace;
   class WorkspaceGroup;
   struct DisplacedWorkspace;
+  struct OutputIdentity;
   struct WorkspaceLaunchAnchor;
   class ScratchpadManager;
   class Overlays;
@@ -355,6 +356,7 @@ namespace umbriel {
     // hold a Server do not need a second reference.
     void focusView(View* view, FocusReason reason = FocusReason::Startup) { m_focus.focusView(view, reason); }
     void xwaylandHintsChanged(View* view) { m_focus.xwaylandHintsChanged(view); }
+    void notePointerHover(View* view, bool entered = false) { m_focus.notePointerHover(view, entered); }
     void restoreActivatedViewKeyboardFocus() { m_focus.restoreActivatedViewKeyboardFocus(); }
     void noteSeatHandoffToLayer(View* from) { m_focus.noteSeatHandoffToLayer(from); }
     View* viewAt(double lx, double ly, wlr_surface** surface, double* sx, double* sy, LayerSurface** layer = nullptr) {
@@ -396,11 +398,42 @@ namespace umbriel {
     wlr_output* preferredOutput() const;
     Output* outputFromWlr(wlr_output* output) const;
     Output* outputFromName(const std::string& name) const;
+    // The output whose layout defaults a workspace inherits: its home output (live, or by configured name while
+    // absent), else the output holding it. A homed workspace keeps one layout wherever it moves or is evacuated.
+    OutputIdentity workspaceLayoutIdentity(const std::string& homeOutput, const Output* current) const;
     // The output holding keyboard focus, or nullptr when focus is not on any
     // output (no surface, or an unmapped workspace).
     Output* focusedOutput() const;
-    // Named workspaces on enabled outputs, with native local names taking precedence over displaced ones. A qualifier
-    // for an unavailable output identifies a displaced workspace's original output; positions remain output-local.
+    // Immutable session-wide workspace identifier ("ws-1", "ws-2", ...).
+    std::string nextWorkspaceId();
+    const std::vector<std::unique_ptr<Workspace>>& unattachedWorkspaces() const { return m_unattachedWorkspaces; }
+    // Pure session-wide lookup of a live named workspace (attached or unattached). Never mutates or creates.
+    Workspace* findWorkspaceByName(std::string_view name) const;
+    bool isWorkspaceNameClaimed(std::string_view name) const;
+    // The lowest positive number no live or declared workspace uses as its name.
+    int lowestFreeWorkspaceNumber() const;
+    // Pure planner for materializing a declared or `--create` named workspace.
+    struct CreateWorkspacePlan {
+      std::string name;
+      WorkspaceOrigin origin = WorkspaceOrigin::RuntimeNamed;
+      bool persistent = false;
+      std::string homeOutput;
+      std::optional<int> order;
+      Output* targetOutput = nullptr;
+    };
+    [[nodiscard]] std::expected<CreateWorkspacePlan, std::string>
+    planNamedWorkspaceCreation(std::string_view name, bool allowUndeclaredCreate, Output* fallbackOutput) const;
+    [[nodiscard]] std::expected<Workspace*, std::string> materializeNamedWorkspace(const CreateWorkspacePlan& plan);
+    void reconcileDeclaredWorkspaces();
+    void reattachUnattachedWorkspaces();
+    bool returnWorkspaceHome(Workspace& workspace, std::string* error = nullptr);
+    size_t returnAllWorkspacesHome(std::string* error = nullptr);
+    Workspace* lastFocusedWorkspace() const { return m_lastFocusedWorkspace; }
+    void recordFocusedWorkspace(Workspace* workspace);
+    // Records the focused output's active workspace, which focus can reach without a workspace switch.
+    void syncFocusedWorkspace();
+    void onWorkspaceDestroyed(Workspace* workspace);
+    // Pure lookup of a live named workspace across enabled outputs (and unattached workspaces).
     [[nodiscard]] std::expected<Workspace*, std::string> resolveNamedWorkspace(
         std::string_view name, WorkspaceGroup* preferred = nullptr, std::string_view output = {}
     ) const;
@@ -463,8 +496,11 @@ namespace umbriel {
         int topExtension = 0
     );
     // Place a snapshot's captured box at a canvas origin in output-root coordinates, or hide it while its workspace
-    // is not showing.
-    void presentCloseSnapshot(CloseSnapshotId id, int canvasX, int canvasY, bool visible);
+    // is not showing. Fractional offsets adjust the frozen presentation relative to capture time.
+    void presentCloseSnapshot(
+        CloseSnapshotId id, int canvasX, int canvasY, bool visible, double fractionalOffsetX = 0.0,
+        double fractionalOffsetY = 0.0
+    );
     // Fold an owner's fade (a scratchpad's backdrop) into a snapshot's opacity, relative to the fade its capture
     // already baked in. A reaped id is a no-op.
     void setCloseSnapshotFade(CloseSnapshotId id, float fade);
@@ -617,6 +653,10 @@ namespace umbriel {
     wlr_tearing_control_manager_v1* m_tearingControlManager = nullptr;
     wlr_ext_workspace_manager_v1* m_workspaceManager = nullptr;
     wlr_session_lock_manager_v1* m_sessionLockManager = nullptr;
+    uint64_t m_nextWorkspaceId = 1;
+    std::vector<std::unique_ptr<Workspace>> m_unattachedWorkspaces;
+    Workspace* m_currentFocusedWorkspace = nullptr;
+    Workspace* m_lastFocusedWorkspace = nullptr;
     wlr_pointer_constraints_v1* m_pointerConstraints = nullptr;
     wlr_relative_pointer_manager_v1* m_relativePointerManager = nullptr;
     wlr_pointer_gestures_v1* m_pointerGestures = nullptr;
@@ -672,7 +712,7 @@ namespace umbriel {
       void release() { m_held = false; }
       // Place the captured box at a canvas origin in output-root coordinates, or hide it while its workspace is not
       // showing.
-      void present(int canvasX, int canvasY, bool visible);
+      void present(int canvasX, int canvasY, bool visible, double fractionalOffsetX, double fractionalOffsetY);
       // Fold the owner's fade into this snapshot's opacity, without touching its own timeline.
       void setPadFade(float fade);
       // The owner's fade at capture time, which the captured nodes already carry.
@@ -705,6 +745,11 @@ namespace umbriel {
       wlr_box m_captured{};
       int m_canvasX = 0;
       int m_canvasY = 0;
+      // Frozen node-local correction: x/y translation and width/height scale.
+      wlr_fbox m_capturedPresentation{0, 0, 1, 1};
+      wlr_fbox m_capturedShadowPresentation{0, 0, 1, 1};
+      double m_fractionalOffsetX = 0.0;
+      double m_fractionalOffsetY = 0.0;
       bool m_visible = true;
       // A snapshot under the output's background layer is part of the shared blur input until its final frame.
       bool m_blurBackground = false;

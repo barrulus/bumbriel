@@ -166,8 +166,8 @@ namespace {
     bool queueConfigures = false;
     std::deque<HeldConfigure> heldConfigures;
     bool requestFullscreen = false;
-    bool requestFullscreenBeforeMap = false;
     bool requestFullscreenAfterConfigure = false;
+    bool requestFullscreenBeforeMap = false;
     bool fullscreenRequested = false;
     const char* fullscreenOutputName = nullptr;
     wl_output* fullscreenOutput = nullptr;
@@ -538,7 +538,7 @@ namespace {
       return;
     }
     if (state.requestFullscreenAfterConfigure && !state.fullscreenRequested) {
-      xdg_toplevel_set_fullscreen(state.toplevel, nullptr);
+      xdg_toplevel_set_fullscreen(state.toplevel, state.fullscreenOutput);
       wl_surface_commit(state.surface);
       state.fullscreenRequested = true;
       return;
@@ -978,12 +978,12 @@ int main(int argc, char** argv) {
     state.resizeStep = (*parsed)[0];
   }
   state.requestFullscreen = std::getenv("REQUEST_FULLSCREEN") != nullptr;
+  state.requestFullscreenAfterConfigure = std::getenv("REQUEST_FULLSCREEN_AFTER_CONFIGURE") != nullptr;
   state.requestFullscreenBeforeMap = std::getenv("REQUEST_FULLSCREEN_BEFORE_MAP") != nullptr;
   state.fullscreenOutputName = std::getenv("FULLSCREEN_OUTPUT");
   if (state.fullscreenOutputName != nullptr && state.fullscreenOutputName[0] == '\0') {
     state.fullscreenOutputName = nullptr;
   }
-  state.requestFullscreenAfterConfigure = std::getenv("REQUEST_FULLSCREEN_AFTER_CONFIGURE") != nullptr;
   state.requestHdr = std::getenv("COLOR_HDR") != nullptr;
   state.requestWindowsScrgb = std::getenv("COLOR_WINDOWS_SCRGB") != nullptr;
   state.requestWindowsBt2100 = std::getenv("COLOR_WINDOWS_BT2100") != nullptr;

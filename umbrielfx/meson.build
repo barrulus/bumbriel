@@ -55,6 +55,7 @@ umbrielfx_sources = files(
   'types/scene/output_color.c',
   'types/scene/output_effects.c',
   'types/scene/output_layout.c',
+  'types/scene/presentation.c',
   'types/scene/render_animation.c',
   'types/scene/render_capture.c',
   'types/scene/render_fx_nodes.c',
@@ -227,6 +228,7 @@ if build_tests
     build_by_default: false,
   )
   foreach case_name : [
+    'shadow-fractional-alignment',
     'implicit-srgb-target',
     'scene-unset-primaries',
     'scene-custom-color',
@@ -311,6 +313,10 @@ if build_tests
     'persistent-scene',
     'occlusion',
     'background-clear',
+    'fractional-geometry',
+    'fractional-snapshot',
+    'fractional-occlusion',
+    'continuous-sampling',
     'damage-confinement',
     'whole-box-invalidation',
     'transient-policy',

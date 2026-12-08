@@ -194,7 +194,10 @@ namespace umbriel {
   void Cursor::attachInputDevice(wlr_input_device* device) { wlr_cursor_attach_input_device(m_cursor, device); }
   void Cursor::resetWheelAccumulation() { m_wheelAccum[0] = m_wheelAccum[1] = 0; }
 
-  void Cursor::handleDataDragStarted() { updateDataDragEdgeScroll(); }
+  void Cursor::handleDataDragStarted() {
+    m_server->notePointerHover(nullptr);
+    updateDataDragEdgeScroll();
+  }
   void Cursor::handleDataDragEnded() { cancelDataDragEdgeScroll(); }
 
   void Cursor::applyConfig() {
@@ -306,6 +309,7 @@ namespace umbriel {
       return;
     }
     m_cursorHidden = true;
+    m_server->notePointerHover(nullptr);
     forwardEffectPointer();
     wlr_cursor_set_surface(m_cursor, nullptr, 0, 0);
     // An invisible cursor must not keep a client looking pointed at: drop pointer focus so the surface under it
@@ -565,7 +569,10 @@ namespace umbriel {
         || (targets.filmstrip != nullptr
             && (targets.filmstrip != m_dataDragEdgeScrollFilmstrip
                 || direction(targets.filmstripSpeed) != direction(m_dataDragEdgeScrollFilmstripSpeed)));
-    m_dataDragEdgeScrollWorkspace = targets.workspace;
+    if (restart || m_dataDragEdgeScrollWorkspace != targets.workspace) {
+      settleDataDragEdgeScrollStrip();
+      m_dataDragEdgeScrollWorkspace = targets.workspace;
+    }
     m_dataDragEdgeScrollFilmstrip = targets.filmstrip;
     m_dataDragEdgeScrollSpeed = targets.workspaceSpeed;
     m_dataDragEdgeScrollFilmstripSpeed = targets.filmstripSpeed;
@@ -592,12 +599,28 @@ namespace umbriel {
     if (m_dataDragEdgeScrollTimer != nullptr) {
       wl_event_source_timer_update(m_dataDragEdgeScrollTimer, 0);
     }
-    m_dataDragEdgeScrollWorkspace = nullptr;
+    settleDataDragEdgeScrollStrip();
     m_dataDragEdgeScrollFilmstrip = nullptr;
     m_dataDragEdgeScrollSpeed = 0;
     m_dataDragEdgeScrollFilmstripSpeed = 0;
     m_dataDragEdgeScrollLastMsec = 0;
     m_dataDragEdgeScrollPending = false;
+  }
+
+  void Cursor::settleDataDragEdgeScrollStrip() {
+    if (Workspace* workspace = m_dataDragEdgeScrollWorkspace) {
+      m_dataDragEdgeScrollWorkspace = nullptr;
+      if (ScrollingLayout* scrolling = workspace->scrollingLayout();
+          scrolling != nullptr && scrolling->settleScroll()) {
+        workspace->markArrange(false);
+      }
+    }
+  }
+
+  void Cursor::forgetDataDragEdgeScrollWorkspace(const Workspace* workspace) {
+    if (m_dataDragEdgeScrollWorkspace == workspace) {
+      m_dataDragEdgeScrollWorkspace = nullptr;
+    }
   }
 
   int Cursor::onDataDragEdgeScrollTimer(void* data) {
@@ -621,7 +644,9 @@ namespace umbriel {
       updateDataDragEdgeScroll();
       return 0;
     }
-    m_dataDragEdgeScrollWorkspace = targets.workspace;
+    if (m_dataDragEdgeScrollWorkspace != targets.workspace) {
+      settleDataDragEdgeScrollStrip();
+    }
     m_dataDragEdgeScrollFilmstrip = targets.filmstrip;
     m_dataDragEdgeScrollSpeed = targets.workspaceSpeed;
     m_dataDragEdgeScrollFilmstripSpeed = targets.filmstripSpeed;
@@ -653,10 +678,10 @@ namespace umbriel {
           : oldScroll;
       if (nextScroll == oldScroll) {
         // Nothing left to move: sink the strip and let the filmstrip (if any) carry the machine, else stop.
-        m_dataDragEdgeScrollWorkspace = nullptr;
+        settleDataDragEdgeScrollStrip();
         m_dataDragEdgeScrollSpeed = 0;
       } else {
-        scrolling->setScroll(nextScroll);
+        scrolling->setInteractiveScroll(nextScroll);
         m_dataDragEdgeScrollWorkspace->markArrange(false);
         // The strip moved under a stationary pointer: a live card drag must drop where it visibly sits now.
         if (Overview* overview = m_server->overview(); overview != nullptr && overview->cardDragging()) {
@@ -820,6 +845,9 @@ namespace umbriel {
       if (view->mapped() && workspace != nullptr) {
         restoreColumnHeights(*workspace, *view, move->sourceHeights, /*animate=*/true);
       }
+    }
+    if (view != nullptr) {
+      view->closeReleaseRehomeWindow();
     }
     // Resize scaling belongs to the grab, including every sibling tile it resizes. Clear it before restoring clips:
     // an unchanged clip otherwise keeps the scaled source/destination until the client commits again.
@@ -1219,7 +1247,7 @@ namespace umbriel {
         && overview->active()
         && !m_server->sessionLocked()
         && m_server->seat()->wlr()->drag == nullptr) {
-      overview->handleMotion(m_cursor->x, m_cursor->y, timeMsec);
+      overview->handleMotion(m_cursor->x, m_cursor->y, timeMsec, m_cursor->x != oldX || m_cursor->y != oldY);
       if (overview->dragging()) {
         clearPointerFocus();
         if (overview->cardDragging()) {
@@ -1322,6 +1350,7 @@ namespace umbriel {
     LayerSurface* layer = nullptr;
     View* view = m_server->viewAt(m_cursor->x, m_cursor->y, &surface, &sx, &sy, &layer);
 
+    m_server->notePointerHover(view);
     if (allowFocusChange
         && config().input.focus.followsMouseEnabled()
         && layer == nullptr
@@ -1435,11 +1464,14 @@ namespace umbriel {
     // switch can own the seat while this view remains its workspace's remembered focus, so only seat-global activation
     // of the window that would take the keyboard (a dialog attached to this one) makes this handoff redundant.
     const bool alreadyFocused = view->placementRoot()->inputDelegate()->activated();
-    if (entered && !alreadyFocused) {
+    if (entered && alreadyFocused) {
+      m_server->notePointerHover(view, true);
+    } else if (entered) {
       m_server->focusView(view, FocusReason::PointerHover);
       // Scroll may have moved another surface under the cursor; refresh hit-test for
       // pointer notify only. Keyboard focus stays on the entered view until a real enter.
       view = m_server->viewAt(m_cursor->x, m_cursor->y, surface, sx, sy, layer);
+      m_server->notePointerHover(view);
     }
     return view;
   }
@@ -1535,6 +1567,30 @@ namespace umbriel {
     }
   }
 
+  View* Cursor::hoverRaiseTarget() const {
+    wlr_seat* seat = m_server->seat()->wlr();
+    const InputCapture* capture = m_server->inputCapture();
+    if (!isPassthrough()
+        || m_cursorHidden
+        || seat->drag != nullptr
+        || seat->pointer_state.button_count != 0
+        || wlr_seat_pointer_has_grab(seat)
+        || wlr_seat_keyboard_has_grab(seat)
+        || m_server->sessionLocked()
+        || m_server->exclusiveKeyboardLayer() != nullptr
+        || (m_server->overview() != nullptr && m_server->overview()->active())
+        || m_server->gestures()->movingContent()
+        || m_server->overlays().modalVisible()
+        || (capture != nullptr && (capture->capabilities() & 2U) != 0)
+        || std::ranges::any_of(m_tools, [](const auto& tool) { return tool->tipDown; })) {
+      return nullptr;
+    }
+    double sx = 0;
+    double sy = 0;
+    wlr_surface* surface = nullptr;
+    return m_server->viewAt(m_cursor->x, m_cursor->y, &surface, &sx, &sy);
+  }
+
   bool Cursor::pointerFocusPinned() const {
     const wlr_seat* seat = m_server->seat()->wlr();
     // A client drag owns the seat grab and moves its own focus, so it is not an
@@ -1563,7 +1619,10 @@ namespace umbriel {
       clearPointerFocus();
       return;
     }
-    if (surface == nullptr) {
+    // A tile's edge band inside its window is the compositor's: the window neither sees the pointer there nor sets its
+    // cursor over the resize arrows.
+    const bool modHeld = (m_server->keyboardModifiers() & m_server->modKey()) != 0;
+    if (surface == nullptr || (!modHeld && tiledEdgeAtPointer())) {
       clearPointerFocus();
       return;
     }
@@ -1600,7 +1659,8 @@ namespace umbriel {
     double sy = 0;
     wlr_surface* surface = nullptr;
     LayerSurface* layer = nullptr;
-    m_server->viewAt(m_cursor->x, m_cursor->y, &surface, &sx, &sy, &layer);
+    View* view = m_server->viewAt(m_cursor->x, m_cursor->y, &surface, &sx, &sy, &layer);
+    m_server->notePointerHover(view);
     if (const Overview* overview = m_server->overview(); overview != nullptr
         && overview->active()
         && !m_server->sessionLocked()
@@ -1683,6 +1743,7 @@ namespace umbriel {
     wlr_surface* surface = nullptr;
     LayerSurface* layer = nullptr;
     View* view = m_server->viewAt(m_cursor->x, m_cursor->y, &surface, &sx, &sy, &layer);
+    m_server->notePointerHover(view);
     if (!pointerContentsStale(surface, sx, sy)) {
       return;
     }
@@ -1749,6 +1810,11 @@ namespace umbriel {
         ) {
           name = "pointer";
         }
+        setCompositorCursor(name != nullptr ? name : "default");
+        return;
+      }
+      if (const auto hit = tiledEdgeAtPointer()) {
+        const char* name = wlr_xcursor_get_resize_name(static_cast<enum wlr_edges>(hit->edges));
         setCompositorCursor(name != nullptr ? name : "default");
         return;
       }

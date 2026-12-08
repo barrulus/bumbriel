@@ -978,15 +978,17 @@ static void draw_animation_texture(
   if (shader->kind == FX_EFFECT_BORDER) {
     static const struct fx_effect_geometry no_hole = {0};
     const struct fx_effect_geometry* border = geometry != NULL ? geometry : &no_hole;
+    int width = box->width, height = box->height;
+    wlr_output_transform_coords(transform, &width, &height);
     struct fx_uniform hole = {.name = "umbriel_border_hole", .type = FX_UNIFORM_VEC4, .count = 1};
-    hole.floats[0] = logical_box->width > 0 ? (float)border->hole.x / logical_box->width : 0;
-    hole.floats[1] = logical_box->height > 0 ? (float)border->hole.y / logical_box->height : 0;
-    hole.floats[2] = logical_box->width > 0 ? (float)border->hole.width / logical_box->width : 0;
-    hole.floats[3] = logical_box->height > 0 ? (float)border->hole.height / logical_box->height : 0;
+    hole.floats[0] = width > 0 ? (float)border->hole.x / width : 0;
+    hole.floats[1] = height > 0 ? (float)border->hole.y / height : 0;
+    hole.floats[2] = width > 0 ? (float)border->hole.width / width : 0;
+    hole.floats[3] = height > 0 ? (float)border->hole.height / height : 0;
     fx_effect_shader_bind_uniform(shader, &hole);
     struct fx_uniform radius = {.name = "umbriel_border_radius", .type = FX_UNIFORM_VEC4, .count = 1};
     for (unsigned i = 0; i < 4; i++) {
-      radius.floats[i] = border->radius[i] / effect_scale;
+      radius.floats[i] = border->radius[i] / (animation_box_scale(box, logical_box) * effect_scale);
     }
     fx_effect_shader_bind_uniform(shader, &radius);
   }
@@ -1429,15 +1431,7 @@ static void effect_composite(
   const float* corner_radius = composite->corner_radius;
   const struct wlr_box* box = &composite->box;
   const struct wlr_box* logical_box = &composite->logical_box;
-  // The hole is relative to the node box; the drawn box grew by `expand`.
-  struct fx_effect_geometry shifted;
-  const struct fx_effect_geometry* geometry = NULL;
-  if (composite->geometry != NULL) {
-    shifted = *composite->geometry;
-    shifted.hole.x += expand;
-    shifted.hole.y += expand;
-    geometry = &shifted;
-  }
+  const struct fx_effect_geometry* geometry = composite->geometry;
   struct fx_renderer* renderer = pass->buffer->renderer;
   struct fx_animation_output_history* output_history = NULL;
   struct wlr_texture* previous_texture = NULL;
@@ -1584,6 +1578,16 @@ void fx_render_pass_end_workspace(struct fx_gles_render_pass* pass, const struct
 void fx_render_pass_end_effect(struct fx_gles_render_pass* pass, const struct fx_effect_composite* composite) {
   struct fx_effect_composite drawn = *composite;
   expand_animation_boxes(&drawn.box, &drawn.logical_box, composite->expand);
+  struct fx_effect_geometry shifted;
+  if (composite->geometry != NULL) {
+    shifted = *composite->geometry;
+    int dx = (drawn.box.width - composite->box.width) / 2;
+    int dy = (drawn.box.height - composite->box.height) / 2;
+    wlr_output_transform_coords(composite->transform, &dx, &dy);
+    shifted.hole.x += dx;
+    shifted.hole.y += dy;
+    drawn.geometry = &shifted;
+  }
   const struct wlr_box capture_box = pass->animation_boxes[pass->animation_depth - 1];
   struct wlr_texture* texture = pop_animation_capture(pass);
   if (pass->isolation_content && pass->animation_depth == pass->isolation_depth) {
@@ -2273,6 +2277,13 @@ void fx_render_pass_add_texture(struct fx_gles_render_pass* pass, const struct f
   } else {
     pixman_region32_init_rect(&clip_region, dst_box.x, dst_box.y, dst_box.width, dst_box.height);
   }
+  if (!fx_corner_fradii_is_empty(&fx_options->corners)) {
+    // Corner antialiasing extends outside the rounding rectangle. A corner
+    // box inside a larger texture must still confine content to its raster edges.
+    pixman_region32_intersect_rect(
+        &clip_region, &clip_region, clip_box->x, clip_box->y, clip_box->width, clip_box->height
+    );
+  }
   const struct wlr_box clipped_region_box = fx_options->clipped_region.area;
   struct fx_corner_fradii clipped_region_corners = fx_options->clipped_region.corners;
   apply_clip_region(&clip_region, &clipped_region_box, &clipped_region_corners, fx_options->clipped_region.inside);
@@ -2380,7 +2391,22 @@ void fx_render_pass_add_texture(struct fx_gles_render_pass* pass, const struct f
   }
 
   set_proj_matrix(shader->proj, pass->projection_matrix, &dst_box);
-  set_tex_matrix(shader->tex_proj, options->transform, &src_fbox);
+  if (!wlr_fbox_empty(&fx_options->sampling_box)) {
+    const struct wlr_fbox sampling_box = fx_options->sampling_box;
+    float tex_matrix[9];
+    make_tex_matrix(tex_matrix, options->transform, &src_fbox);
+    // Rasterize whole pixels, but map their centers through the continuous
+    // rectangle. Refitting the texture to dst_box makes stationary details
+    // wobble when opposite edges round on different frames.
+    wlr_matrix_translate(
+        tex_matrix, (dst_box.x - sampling_box.x) / sampling_box.width,
+        (dst_box.y - sampling_box.y) / sampling_box.height
+    );
+    wlr_matrix_scale(tex_matrix, dst_box.width / sampling_box.width, dst_box.height / sampling_box.height);
+    glUniformMatrix3fv(shader->tex_proj, 1, GL_FALSE, tex_matrix);
+  } else {
+    set_tex_matrix(shader->tex_proj, options->transform, &src_fbox);
+  }
 
   render(&dst_box, &clip_region, shader->pos_attrib);
   pixman_region32_fini(&clip_region);
@@ -2854,7 +2880,26 @@ void fx_render_pass_add_box_shadow(
   }
   const struct wlr_box clipped_region_box = options->clipped_region.area;
   struct fx_corner_fradii clipped_region_corners = options->clipped_region.corners;
-  apply_clip_region(&clip_region, &clipped_region_box, &clipped_region_corners, options->clipped_region.inside);
+  const float outset = options->clip_outset;
+  const struct wlr_fbox shader_clip = {
+      .x = clipped_region_box.x - outset,
+      .y = clipped_region_box.y - outset,
+      .width = clipped_region_box.width + 2 * outset,
+      .height = clipped_region_box.height + 2 * outset,
+  };
+  // Only discard pixels wholly inside the shader's antialiased cutout.
+  struct wlr_box cpu_clip = {
+      .x = ceilf(shader_clip.x + 0.5F),
+      .y = ceilf(shader_clip.y + 0.5F),
+  };
+  cpu_clip.width = floorf(shader_clip.x + shader_clip.width - 0.5F) - cpu_clip.x;
+  cpu_clip.height = floorf(shader_clip.y + shader_clip.height - 0.5F) - cpu_clip.y;
+  if (options->clipped_region.inside) {
+    cpu_clip = clipped_region_box;
+  }
+  if (!wlr_box_empty(&clipped_region_box)) {
+    apply_clip_region(&clip_region, &cpu_clip, &clipped_region_corners, options->clipped_region.inside);
+  }
   render_pass_mark_updated(pass, &box, &clip_region);
 
   TRACY_BOTH_ZONES_START(renderer);
@@ -2890,14 +2935,22 @@ void fx_render_pass_add_box_shadow(
   set_proj_matrix(renderer->shaders.box_shadow.proj, pass->projection_matrix, &box);
   glUniform4f(renderer->shaders.box_shadow.color, color->r, color->g, color->b, color->a);
   glUniform1f(renderer->shaders.box_shadow.blur_sigma, options->blur_sigma);
-  glUniform2f(renderer->shaders.box_shadow.size, box.width, box.height);
-  glUniform2f(renderer->shaders.box_shadow.position, box.x, box.y);
+  const bool has_cutout = !wlr_box_empty(&clipped_region_box);
+  glUniform2f(
+      renderer->shaders.box_shadow.size, has_cutout ? shader_clip.width : box.width - 2 * options->blur_sigma,
+      has_cutout ? shader_clip.height : box.height - 2 * options->blur_sigma
+  );
+  glUniform2f(
+      renderer->shaders.box_shadow.position,
+      has_cutout ? shader_clip.x + options->offset_x : box.x + options->blur_sigma,
+      has_cutout ? shader_clip.y + options->offset_y : box.y + options->blur_sigma
+  );
   glUniform1f(renderer->shaders.box_shadow.corner_radius, options->corner_radius);
 
   uniform_corner_radii_set(&renderer->shaders.box_shadow.clip_radius, &clipped_region_corners);
 
-  glUniform2f(renderer->shaders.box_shadow.clip_position, clipped_region_box.x, clipped_region_box.y);
-  glUniform2f(renderer->shaders.box_shadow.clip_size, clipped_region_box.width, clipped_region_box.height);
+  glUniform2f(renderer->shaders.box_shadow.clip_position, shader_clip.x, shader_clip.y);
+  glUniform2f(renderer->shaders.box_shadow.clip_size, shader_clip.width, shader_clip.height);
   glUniform1i(renderer->shaders.box_shadow.clip_inside, options->clipped_region.inside);
 
   render(&box, &clip_region, renderer->shaders.box_shadow.pos_attrib);

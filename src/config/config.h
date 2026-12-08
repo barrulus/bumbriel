@@ -164,14 +164,42 @@ namespace umbriel {
     bool operator==(const WorkspaceLayoutOverrides&) const = default;
   };
 
-  // Rule parsed from a [[workspace]] entry. Exactly one selector is set. A
-  // name also declares a persistent member of matching dynamic inventories.
+  enum class CrossOutputSwitch : std::uint8_t {
+    Focus,
+    Pull,
+  };
+
+  enum class WorkspaceOrigin : std::uint8_t {
+    Anonymous,
+    Declared,
+    RuntimeNamed,
+    // The lowest free global number a "global" output takes when it has no workspace of its own; replaced by the
+    // next workspace to arrive while still empty.
+    Fallback,
+  };
+
+  // Rule parsed from a [[workspace]] entry. Exactly one of `name` or `index`
+  // is set. A `name` entry declares or customizes a globally unique named
+  // workspace; an `index` entry applies layout overrides to a 1-based position.
   struct WorkspaceConfig {
     std::string name;
-    std::string output;       // optional output selector
+    std::string output;       // output scope for `index` rules
+    std::string homeOutput;   // optional home output for `name` rules
     std::optional<int> index; // optional 1-based position selector
+    std::optional<bool> persistent;
+    std::optional<int> order;
     WorkspaceLayoutOverrides layout;
     bool operator==(const WorkspaceConfig&) const = default;
+  };
+
+  // Canonical session-wide declaration for a named workspace, merged from
+  // `[output.*] workspaces = [...]` and `[[workspace]]` name entries.
+  struct DeclaredWorkspace {
+    std::string name;
+    std::string homeOutput; // empty = unhomed
+    bool persistent = true;
+    int order = 0;
+    bool operator==(const DeclaredWorkspace&) const = default;
   };
 
   // The scratchpad Umbriel provides when the configuration defines none; a wordless scratchpad action addresses it
@@ -261,6 +289,7 @@ namespace umbriel {
   };
   struct ResolvedWorkspaceSet {
     bool dynamic = false;
+    bool global = false;
     size_t omittedNamed = 0;
     std::vector<ResolvedWorkspace> workspaces;
     bool operator==(const ResolvedWorkspaceSet&) const = default;
@@ -415,9 +444,14 @@ namespace umbriel {
     std::optional<std::string> screenCastEffect; // "off" disables effects.screen_cast here
     // Render bit depth for SDR output: 8 (default) or 10 for 10-bit SDR.
     int bitDepth = 8;
+    struct GlobalWorkspaces {
+      bool operator==(const GlobalWorkspaces&) const = default;
+    };
     // Explicit workspace inventory. A count creates anonymous positional
-    // members, while a string list creates named members. Omitted is dynamic.
-    using WorkspaceInventory = std::variant<size_t, std::vector<std::string>>;
+    // members, a string list declares globally unique named workspaces homed on
+    // this output (with global mode), and "global" gives every workspace on the
+    // output a global name. Omitted is dynamic.
+    using WorkspaceInventory = std::variant<size_t, std::vector<std::string>, GlobalWorkspaces>;
     std::optional<WorkspaceInventory> workspaces;
     // Smallest workspace count a dynamic output keeps. Rejected alongside an
     // explicit inventory, which already states an exact count.
@@ -1305,6 +1339,7 @@ namespace umbriel {
       // Re-selecting the active workspace jumps back to the previous one.
       bool backAndForth = false;
       bool emptyAbove = false;
+      CrossOutputSwitch crossOutputSwitch = CrossOutputSwitch::Focus;
       bool operator==(const Workspaces&) const = default;
     } workspaces;
 
@@ -1382,6 +1417,8 @@ namespace umbriel {
       // double-click window does. "none" keeps Mod+right-click a pure resize
       // drag.
       ModRightDoubleClick modRightDoubleClick = ModRightDoubleClick::None;
+      // Resize tiled windows by dragging their edges, the border and the gap beside it, without the modifier.
+      bool tiledEdgeResize = false;
 
       struct Keyboard {
         // Comma-separated XKB layout list ("us,de"); the first entry is active at startup. `options` carries XKB option
@@ -1493,6 +1530,7 @@ namespace umbriel {
         // false narrows hover to focus alone: raising is left to clicks, keybinds, and activation, so sweeping the
         // pointer across a larger window underneath cannot bury the window above it.
         bool hoverRaises = true;
+        int hoverRaiseDelayMs = 0;
         // false narrows refocus to focus alone: anything considered a refocus (workspace/output switch, layer unfocus,
         // or higher up window close) does not raise the window.
         bool refocusRaises = true;

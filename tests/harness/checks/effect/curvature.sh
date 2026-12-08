@@ -148,7 +148,7 @@ echo 'curved pixels, pointer coordinates, click-through, resize, animation, rese
 
 
 # A menu stays rectangular, but its top-left anchor follows the curved parent.
-"$UMBRIEL" msg workspace-switch 2 >/dev/null
+"$UMBRIEL" msg workspace-switch --index 2 >/dev/null
 "$UMBRIEL" clock-advance 1000
 "$UMBRIEL_POPUP_CLIENT" > "$UMBRIEL_RUNTIME_DIR/popup.log" 2>&1 &
 await_events "$UMBRIEL_RUNTIME_DIR/popup.log" ready 1

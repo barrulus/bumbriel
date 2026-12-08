@@ -381,6 +381,13 @@ namespace umbriel {
       wlr_output_schedule_frame(wlrOutput);
     }
 
+    // Toplevel capture sources own private outputs bound to the old renderer; rebind them before it is destroyed.
+    for (const auto& view : m_registry.all()) {
+      for (const auto& capture : view->m_captureSources) {
+        umbrielfx_scene_capture_source_init_render(capture->source, newAllocator, newRenderer);
+      }
+    }
+
     wlr_allocator_destroy(oldAllocator);
     wlr_renderer_destroy(oldRenderer);
 
@@ -760,6 +767,12 @@ namespace umbriel {
       return nullptr;
     }
     auto* workspace = static_cast<Workspace*>(handle->data);
+    if (workspace->group() == nullptr) {
+      const auto it = std::ranges::find_if(m_unattachedWorkspaces, [workspace](const auto& entry) {
+        return entry.get() == workspace;
+      });
+      return it != m_unattachedWorkspaces.end() ? workspace : nullptr;
+    }
     return workspace->group()->workspaceFromHandle(handle);
   }
 
@@ -858,6 +871,7 @@ namespace umbriel {
       wlr_output_set_name(output, m_pendingOutputName.c_str());
     }
     m_outputs.push_back(std::make_unique<Output>(*this, output));
+    reconcileDeclaredWorkspaces();
     scheduleDisplacedViewRestore();
     markDirty(Dirty::Backdrop | Dirty::Banner | Dirty::Cheatsheet | Dirty::QuitConfirm);
     if (m_sessionLocked) {

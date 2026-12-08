@@ -154,10 +154,12 @@ namespace umbriel {
 
   Workspace::Workspace(
       WorkspaceGroup& group, wlr_ext_workspace_handle_v1* handle, std::string id, std::string name, size_t index,
-      bool named, ResolvedLayoutConfig layoutConfig
+      bool named, ResolvedLayoutConfig layoutConfig, WorkspaceOrigin origin, bool persistent, std::string homeOutput,
+      std::optional<int> order
   )
-      : m_group(&group), m_handle(handle), m_id(std::move(id)), m_name(std::move(name)), m_index(index), m_named(named),
-        m_layout(createLayout(layoutConfig.mode)), m_layoutConfig(std::move(layoutConfig)),
+      : m_server(group.server()), m_group(&group), m_handle(handle), m_id(std::move(id)), m_name(std::move(name)),
+        m_index(index), m_named(named), m_origin(origin), m_persistent(persistent), m_homeOutput(std::move(homeOutput)),
+        m_order(order), m_layout(createLayout(layoutConfig.mode)), m_layoutConfig(std::move(layoutConfig)),
         m_layoutMode(m_layoutConfig.mode) {
     m_launchAnchor->workspace = this;
     m_layout->setConfig(&m_layoutConfig);
@@ -180,6 +182,34 @@ namespace umbriel {
     m_fullscreenTree = wlr_scene_tree_create(m_group->output()->fullscreenRoot());
   }
 
+  Workspace::Workspace(
+      Server& server, wlr_ext_workspace_handle_v1* handle, std::string id, std::string name,
+      ResolvedLayoutConfig layoutConfig, WorkspaceOrigin origin, bool persistent, std::string homeOutput,
+      std::optional<int> order
+  )
+      : m_server(&server), m_group(nullptr), m_handle(handle), m_id(std::move(id)), m_name(std::move(name)), m_index(0),
+        m_named(true), m_origin(origin), m_persistent(persistent), m_homeOutput(std::move(homeOutput)), m_order(order),
+        m_layout(createLayout(layoutConfig.mode)), m_layoutConfig(std::move(layoutConfig)),
+        m_layoutMode(m_layoutConfig.mode) {
+    m_launchAnchor->workspace = this;
+    m_layout->setConfig(&m_layoutConfig);
+    m_layout->setConstraints(&viewLayoutConstraints);
+    View::setPlacementObserver([](Workspace& workspace) { workspace.markArrange(); });
+    if (m_handle != nullptr) {
+      m_handle->data = this;
+      wlr_ext_workspace_handle_v1_set_group(m_handle, nullptr);
+      wlr_ext_workspace_handle_v1_set_hidden(m_handle, true);
+      wlr_ext_workspace_handle_v1_set_name(m_handle, m_name.c_str());
+    }
+    m_tree = wlr_scene_tree_create(m_server->sceneRoots().tree(SceneRoot::Windows));
+    wlr_scene_node_set_enabled(&m_tree->node, false);
+    m_tileShadowLayer = wlr_scene_tree_create(m_tree);
+    m_tiledLayer = wlr_scene_tree_create(m_tree);
+    m_tiledSnapshotLayer = wlr_scene_tree_create(m_tree);
+    m_floatingLayer = wlr_scene_tree_create(m_tree);
+    m_fullscreenTree = wlr_scene_tree_create(m_server->sceneRoots().tree(SceneRoot::Fullscreen));
+    wlr_scene_node_set_enabled(&m_fullscreenTree->node, false);
+  }
   Workspace::Workspace(WorkspaceGroup& group, std::string_view scratchpadName, ResolvedLayoutConfig layoutConfig)
       : Workspace(
             group, nullptr, std::format("scratchpad:{}", scratchpadName), std::string(scratchpadName), 0, true,
@@ -194,6 +224,10 @@ namespace umbriel {
   }
 
   Workspace::~Workspace() {
+    m_server->onWorkspaceDestroyed(this);
+    if (Cursor* cursor = m_server->cursor()) {
+      cursor->forgetDataDragEdgeScrollWorkspace(this);
+    }
     m_launchAnchor->workspace = nullptr;
     // Windows leaving with the workspace are no longer anyone's tabs.
     m_tabs.releaseAll();
@@ -203,8 +237,7 @@ namespace umbriel {
       view->cancelPositionAnimation();
       const bool fs = view->currentFullscreen() || view->scheduledFullscreen();
       view->setSceneParent(
-          fs ? m_group->server()->sceneRoots().tree(SceneRoot::Fullscreen)
-             : m_group->server()->sceneRoots().tree(SceneRoot::Windows)
+          fs ? m_server->sceneRoots().tree(SceneRoot::Fullscreen) : m_server->sceneRoots().tree(SceneRoot::Windows)
       );
       view->detachWorkspace();
     }
@@ -236,7 +269,72 @@ namespace umbriel {
     m_launchAnchor->workspace = this;
   }
 
+  void Workspace::detachFromGroup() {
+    endSwitchTransition();
+    endLayoutMotion();
+    discardCloseSnapshots();
+    setActive(false);
+    for (View* view : m_views) {
+      view->cancelPositionAnimation();
+      if (!m_scratchpad) {
+        view->rememberFloatingPosition();
+      }
+    }
+    m_group = nullptr;
+    if (m_handle != nullptr) {
+      wlr_ext_workspace_handle_v1_set_group(m_handle, nullptr);
+      wlr_ext_workspace_handle_v1_set_hidden(m_handle, true);
+      wlr_ext_workspace_handle_v1_set_active(m_handle, false);
+    }
+    if (!m_scratchpad) {
+      wlr_scene_node_set_enabled(&m_tree->node, false);
+      wlr_scene_node_set_enabled(&m_fullscreenTree->node, false);
+      wlr_scene_node_reparent(&m_tree->node, m_server->sceneRoots().tree(SceneRoot::Windows));
+      wlr_scene_node_reparent(&m_fullscreenTree->node, m_server->sceneRoots().tree(SceneRoot::Fullscreen));
+    }
+    m_server->scheduleIpcWindowsEvent();
+    m_server->scheduleIpcWorkspacesEvent();
+  }
+
+  void Workspace::attachToGroup(WorkspaceGroup& group) {
+    m_group = &group;
+    if (m_handle != nullptr) {
+      wlr_ext_workspace_handle_v1_set_group(m_handle, group.handle());
+      wlr_ext_workspace_handle_v1_set_hidden(m_handle, false);
+    }
+    if (!m_scratchpad) {
+      // An attached workspace's trees stay enabled; per-view visibility follows the active workspace.
+      wlr_scene_node_reparent(&m_tree->node, group.output()->viewRoot());
+      wlr_scene_node_reparent(&m_fullscreenTree->node, group.output()->fullscreenRoot());
+      wlr_scene_node_set_enabled(&m_tree->node, true);
+      wlr_scene_node_set_enabled(&m_fullscreenTree->node, true);
+      for (View* view : m_views) {
+        view->restoreFloatingPosition();
+      }
+      applyVisibility();
+    }
+    for (const auto& view : group.server()->registry().all()) {
+      if (view->workspace() != this) {
+        continue;
+      }
+      view->notifyOutputScale();
+      if (view->mapped()) {
+        view->enterForeignOutput(group.output());
+        view->refreshStateRuleEffects();
+      }
+    }
+    group.server()->scheduleIpcWindowsEvent();
+    group.server()->scheduleIpcWorkspacesEvent();
+    markArrange(false);
+  }
+
+  bool Workspace::onPoweredOutput() const {
+    return m_group != nullptr && m_group->output() != nullptr && m_group->output()->wlr()->enabled;
+  }
+
   void Workspace::transferTo(WorkspaceGroup& group) {
+    // The waits are already landed: transferTo()'s caller deactivates this
+    // workspace before it gets here, and deactivation flushes every member.
     endSwitchTransition();
     endLayoutMotion();
     discardCloseSnapshots();
@@ -277,7 +375,6 @@ namespace umbriel {
     group.server()->scheduleIpcWorkspacesEvent();
     markArrange(false);
   }
-
   ScrollingLayout* Workspace::scrollingLayout() {
     return m_layoutMode == LayoutMode::Scrolling ? static_cast<ScrollingLayout*>(m_layout.get()) : nullptr;
   }
@@ -303,10 +400,12 @@ namespace umbriel {
       return;
     }
     m_active = active;
-    wlr_ext_workspace_handle_v1_set_active(m_handle, active);
+    if (m_handle != nullptr) {
+      wlr_ext_workspace_handle_v1_set_active(m_handle, active);
+    }
     applyVisibility();
     syncCloseSnapshots();
-    if (active) {
+    if (active && m_group != nullptr) {
       // Pinned windows belong to their output, so they always follow its active workspace.
       for (size_t index = 0; index < m_group->workspaceCount(); ++index) {
         if (Workspace* sibling = m_group->workspaceAt(index); sibling != nullptr && sibling != this) {
@@ -316,9 +415,9 @@ namespace umbriel {
       markArrange(false);
       m_group->output()->updateVrr();
       m_group->output()->updateHdr();
-      refreshDropZonePreview(*m_group->server());
+      refreshDropZonePreview(*m_server);
     }
-    m_group->server()->scheduleIpcWorkspacesEvent();
+    m_server->scheduleIpcWorkspacesEvent();
   }
 
   void Workspace::updateUrgent() {
@@ -326,7 +425,7 @@ namespace umbriel {
     if (m_handle != nullptr) {
       wlr_ext_workspace_handle_v1_set_urgent(m_handle, urgent);
     }
-    m_group->server()->scheduleIpcWorkspacesEvent();
+    m_server->scheduleIpcWorkspacesEvent();
   }
 
   void Workspace::setFocusedView(View* view, bool raise, bool settleLayers) {
@@ -452,11 +551,13 @@ namespace umbriel {
     if (view == nullptr || std::ranges::find(m_views, view) != m_views.end()) {
       return;
     }
-    m_group->restoreLaunchWorkspace(*this);
+    if (m_group != nullptr) {
+      m_group->restoreLaunchWorkspace(*this);
+    }
     m_views.push_back(view);
     // Occupancy and the window count are part of the IPC workspace listing, so every membership change pushes an event,
     // even on a static output, where reconciliation never adds or removes a workspace.
-    m_group->server()->scheduleIpcWorkspacesEvent();
+    m_server->scheduleIpcWorkspacesEvent();
     updateUrgent();
     const bool fs = view->currentFullscreen() || view->scheduledFullscreen();
     if (view->pinned()) {
@@ -547,7 +648,7 @@ namespace umbriel {
     // right.
     ensureFocusedVisible();
     markArrange();
-    if (reconcile) {
+    if (reconcile && m_group != nullptr) {
       m_group->reconcileDynamic();
     }
     return replacement;
@@ -1619,16 +1720,16 @@ namespace umbriel {
         if (old == previous.end()) {
           continue;
         }
-        const std::array<double, 2> oldSpan = size
-            ? std::array<double, 2>{static_cast<double>(old->to.width - old->from.width),
-                                    static_cast<double>(old->to.height - old->from.height)}
-            : std::array<double, 2>{static_cast<double>(old->to.x - old->from.x),
-                                    static_cast<double>(old->to.y - old->from.y)};
-        const std::array<double, 2> newSpan = size
-            ? std::array<double, 2>{static_cast<double>(entry.to.width - entry.from.width),
-                                    static_cast<double>(entry.to.height - entry.from.height)}
-            : std::array<double, 2>{static_cast<double>(entry.to.x - entry.from.x),
-                                    static_cast<double>(entry.to.y - entry.from.y)};
+        const auto span = [size](const auto& member) {
+          const double x = member.presentedFrom ? member.presentedFrom->x : member.from.x;
+          const double y = member.presentedFrom ? member.presentedFrom->y : member.from.y;
+          const double width = member.presentedFrom ? member.presentedFrom->width : member.from.width;
+          const double height = member.presentedFrom ? member.presentedFrom->height : member.from.height;
+          return size ? std::array<double, 2>{member.to.width - width, member.to.height - height}
+                      : std::array<double, 2>{member.to.x - x, member.to.y - y};
+        };
+        const std::array<double, 2> oldSpan = span(*old);
+        const std::array<double, 2> newSpan = span(entry);
         for (size_t axis = 0; axis < 2; ++axis) {
           along += oldSpan[axis] * previousSpeed * newSpan[axis];
           squared += newSpan[axis] * newSpan[axis];
@@ -1658,6 +1759,7 @@ namespace umbriel {
       View* view;
       wlr_box from;
       wlr_box to;
+      std::optional<wlr_fbox> presentedFrom;
       bool opening;
     };
     std::vector<Member> members;
@@ -1675,7 +1777,7 @@ namespace umbriel {
       const wlr_box& presented = view->presentedBox();
       const bool positioned = view->positioned() && presented.width > 0 && presented.height > 0;
       const bool opening = !positioned || view->tiledOpeningDeferred();
-      const std::optional<wlr_box> openingLayoutBox = view->openingLayoutBox();
+      const std::optional<wlr_fbox> presentedFrom = view->tiledMotionPresentationBox();
       view->setLayoutTarget(slot.x, slot.y);
       if ((!view->onActiveWorkspace() && !m_inSwitchTransition && !overviewActive)
           || slot.width <= 0
@@ -1685,14 +1787,18 @@ namespace umbriel {
         view->presentTiledBox(slot);
         continue;
       }
-      const wlr_box from = openingLayoutBox.value_or(
-          wlr_box{.x = view->layoutX(), .y = view->layoutY(), .width = presented.width, .height = presented.height}
-      );
+      const wlr_box from = presentedFrom
+          ? wlr_box{
+                static_cast<int>(std::lround(presentedFrom->x)), static_cast<int>(std::lround(presentedFrom->y)),
+                static_cast<int>(std::lround(presentedFrom->width)), static_cast<int>(std::lround(presentedFrom->height)),
+            }
+          : wlr_box{.x = view->layoutX(), .y = view->layoutY(), .width = presented.width, .height = presented.height};
       const wlr_box to = slot;
       members.push_back({
           .view = view,
           .from = positioned ? from : wlr_box{},
           .to = to,
+          .presentedFrom = positioned ? presentedFrom : std::nullopt,
           .opening = opening,
       });
     }
@@ -1709,7 +1815,12 @@ namespace umbriel {
       if (member.opening) {
         continue;
       }
-      if (sameBox(member.from, member.to)) {
+      const bool presentationAtTarget = !member.presentedFrom
+          || (member.presentedFrom->x == member.to.x
+              && member.presentedFrom->y == member.to.y
+              && member.presentedFrom->width == member.to.width
+              && member.presentedFrom->height == member.to.height);
+      if (sameBox(member.from, member.to) && presentationAtTarget) {
         stableViews.push_back(member);
         continue;
       }
@@ -1717,6 +1828,7 @@ namespace umbriel {
           .view = member.view,
           .from = member.from,
           .to = member.to,
+          .presentedFrom = member.presentedFrom,
           .direction = motionDirection(member.from, member.to),
       });
     }
@@ -1899,7 +2011,11 @@ namespace umbriel {
       if (resized && wait && m_motion.animateAfterWait) {
         entry.view->beginResizeCrossfade();
       }
-      entry.view->presentTiledBox(entry.from);
+      if (entry.presentedFrom) {
+        entry.view->presentTiledBox(*entry.presentedFrom);
+      } else {
+        entry.view->presentTiledBox(entry.from);
+      }
       if (wait && resized && m_motion.animateAfterWait) {
         entry.view->syncAnimationEffects();
       }
@@ -2022,19 +2138,31 @@ namespace umbriel {
     }
     const bool positionTicked = m_motion.progress.tick(nowMsec);
     const bool sizeTicked = m_motion.size.tick(nowMsec);
+    const Output* output = m_group != nullptr ? m_group->output() : nullptr;
+    const double scale = output != nullptr ? output->wlr()->scale : 1.0;
+    const wlr_box outputBox = output != nullptr ? output->layoutBox() : wlr_box{};
+    int outputPixelWidth = 0;
+    int outputPixelHeight = 0;
+    if (output != nullptr) {
+      wlr_output_transformed_resolution(output->wlr(), &outputPixelWidth, &outputPixelHeight);
+    }
     // A carried-speed spring settles on its own solver; stop it once no member's pixel can change. One progress unit
     // spans each member's whole travel, so the longest travel sets the pixel scale.
     if (m_motion.progressPhysics || m_motion.sizePhysics) {
-      int travel = 1;
-      int resize = 1;
+      double travel = 1.0;
+      double resize = 1.0;
       for (const LayoutMotion::ViewEntry& entry : m_motion.views) {
-        travel = std::max({travel, std::abs(entry.to.x - entry.from.x), std::abs(entry.to.y - entry.from.y)});
-        resize = std::max(
-            {resize, std::abs(entry.to.width - entry.from.width), std::abs(entry.to.height - entry.from.height)}
-        );
+        const double x = entry.presentedFrom ? entry.presentedFrom->x : entry.from.x;
+        const double y = entry.presentedFrom ? entry.presentedFrom->y : entry.from.y;
+        const double width = entry.presentedFrom ? entry.presentedFrom->width : entry.from.width;
+        const double height = entry.presentedFrom ? entry.presentedFrom->height : entry.from.height;
+        travel = std::max({travel, std::abs(entry.to.x - x), std::abs(entry.to.y - y)});
+        resize = std::max({resize, std::abs(entry.to.width - width), std::abs(entry.to.height - height)});
       }
-      static_cast<void>(m_motion.progress.finishSpringTail(travel));
-      static_cast<void>(m_motion.size.finishSpringTail(resize));
+      // Allow for aligned endpoints and divide the rounding cell between the two
+      // timelines, since the far edge combines both position and size movement.
+      static_cast<void>(m_motion.progress.finishSpringTail(2.0 * (std::ceil((travel + 1.0) * scale) + 1.0)));
+      static_cast<void>(m_motion.size.finishSpringTail(2.0 * (std::ceil((resize + 2.0) * scale) + 2.0)));
     }
     const bool running = m_motion.progress.animating() || m_motion.size.animating();
     const bool needsFinalPresentation = !running && !m_motion.views.empty();
@@ -2050,7 +2178,10 @@ namespace umbriel {
         m_motion.size.animating() ? timeline(m_motion.size, m_motion.sizePhysics, m_motion.sizeCurve) : 1.0;
     for (const LayoutMotion::ViewEntry& entry : m_motion.views) {
       if (entry.view->mapped() && m_layout->columnOf(entry.view) >= 0) {
-        entry.view->presentTiledBox(interpolateBox(entry.from, entry.to, position, size));
+        entry.view->presentTiledBox(interpolatePresentationBox(
+            entry.from, entry.to, position, size, scale, outputBox, outputPixelWidth, outputPixelHeight,
+            entry.presentedFrom ? &*entry.presentedFrom : nullptr
+        ));
         if (m_motion.size.animating()) {
           entry.view->syncAnimationEffects();
         }
@@ -2095,7 +2226,15 @@ namespace umbriel {
     if (inTree) {
       m_group->server()->reparentCloseSnapshot(id, m_tiledSnapshotLayer);
     }
-    m_trackedCloseSnapshots.push_back({.id = id, .canvas = canvas, .inTree = inTree});
+    // The snapshot already froze this fraction with the view's own correction.
+    // Later presentations replace only the workspace's contribution.
+    m_trackedCloseSnapshots.push_back({
+        .id = id,
+        .canvas = canvas,
+        .inTree = inTree,
+        .capturedSlideFractionX = m_slideFractionX,
+        .capturedSlideFractionY = m_slideFractionY,
+    });
     syncCloseSnapshots();
   }
 
@@ -2119,7 +2258,12 @@ namespace umbriel {
     for (const TrackedCloseSnapshot& snapshot : m_trackedCloseSnapshots) {
       const int slideX = snapshot.inTree ? 0 : m_slideOffsetX;
       const int slideY = snapshot.inTree ? 0 : m_slideOffsetY;
-      server->presentCloseSnapshot(snapshot.id, snapshot.canvas.x + slideX, snapshot.canvas.y + slideY, visible);
+      const double fractionX = snapshot.inTree ? 0.0 : m_slideFractionX;
+      const double fractionY = snapshot.inTree ? 0.0 : m_slideFractionY;
+      server->presentCloseSnapshot(
+          snapshot.id, snapshot.canvas.x + slideX, snapshot.canvas.y + slideY, visible,
+          fractionX - snapshot.capturedSlideFractionX, fractionY - snapshot.capturedSlideFractionY
+      );
       if (m_scratchpad) {
         server->setCloseSnapshotFade(snapshot.id, fade);
       }
@@ -2827,32 +2971,106 @@ namespace umbriel {
       view->resizeFloatingEdge(edges, delta);
       return true;
     }
+    // A left or top edge travels against the axis, so growing from there moves in
+    // the negative direction.
+    const bool outwardNegative = (edges & (WLR_EDGE_LEFT | WLR_EDGE_TOP)) != 0;
+    const wlr_box usable = tiledArea();
+    const double pixels = delta * (horizontal ? usable.width : usable.height);
+    return moveTiledEdge(*view, edges, outwardNegative ? -pixels : pixels);
+  }
+
+  bool Workspace::moveTiledEdge(View& view, uint32_t edge, double travel) {
     // Resolve the edges and open the session before anything is mutated: a layout
     // that offers no boundary here, or cannot start the resize, must leave the
     // window exactly as it was, including its maximize-to-edges state.
-    const uint32_t resolved = m_layout->sanitizeResizeEdges(view, edges);
+    const uint32_t resolved = m_layout->sanitizeResizeEdges(&view, edge);
     if (resolved == 0) {
       return false;
     }
     const wlr_box usable = tiledArea();
-    std::unique_ptr<ResizeGrab> session = m_layout->beginResize(view, resolved, usable);
+    std::unique_ptr<ResizeGrab> session = m_layout->beginResize(&view, resolved, usable);
     if (session == nullptr) {
       return false;
     }
-    if (view->maximizedToEdges()) {
-      view->setMaximizedToEdges(false);
+    if (view.maximizedToEdges()) {
+      view.setMaximizedToEdges(false);
     }
-    // A left or top edge travels against the axis, so growing from there moves in
-    // the negative direction. The session applies one total delta from the state
-    // it opened with, exactly like a single pointer move during a drag.
-    const bool outwardNegative = (resolved & (WLR_EDGE_LEFT | WLR_EDGE_TOP)) != 0;
-    const double pixels = delta * (horizontal ? usable.width : usable.height);
-    const double travel = outwardNegative ? -pixels : pixels;
+    // The session applies one total delta from the state it opened with, exactly like a single pointer move during a
+    // drag.
+    const bool horizontal = (resolved & (WLR_EDGE_LEFT | WLR_EDGE_RIGHT)) != 0;
     session->applyDelta(horizontal ? travel : 0.0, horizontal ? 0.0 : travel, usable);
-    view->setMaximizedState(false);
+    view.setMaximizedState(false);
     reevaluateFocusedColumn();
     markArrange();
     return true;
+  }
+
+  bool Workspace::halveColumns(View& first, View& second) {
+    ScrollingLayout* scrolling = scrollingLayout();
+    const int column = scrolling != nullptr ? scrolling->columnOf(&first) : -1;
+    if (column < 0 || scrolling->columnOf(&second) != column + 1) {
+      return false;
+    }
+    for (View* view : {&first, &second}) {
+      if (view->maximizedToEdges()) {
+        view->setMaximizedToEdges(false);
+      }
+      view->setMaximizedState(false);
+    }
+    for (const int index : {column, column + 1}) {
+      scrolling->clearFullWidthState(index);
+      scrolling->setWidthFraction(index, 0.5);
+    }
+    const int viewport = scrollViewportExtent();
+    scrolling->setScroll(scrolling->columnX(column, viewport));
+    clampScrollToRange();
+    markArrange();
+    return true;
+  }
+
+  void Workspace::evenOutTiledEdge(View& view, uint32_t edge, View& across) {
+    const bool horizontal = (edge & (WLR_EDGE_LEFT | WLR_EDGE_RIGHT)) != 0;
+    const bool towardsEnd = (edge & (WLR_EDGE_RIGHT | WLR_EDGE_BOTTOM)) != 0;
+    View& before = towardsEnd ? view : across;
+    View& after = towardsEnd ? across : view;
+    if (halveColumns(before, after)) {
+      return;
+    }
+    const wlr_box beforeBox = m_layout->tileBox(&before);
+    const wlr_box afterBox = m_layout->tileBox(&after);
+    const double difference = horizontal ? afterBox.width - beforeBox.width : afterBox.height - beforeBox.height;
+    const double travel = difference / m_layout->sizeDifferencePerTravel(horizontal ? WLR_EDGE_LEFT : WLR_EDGE_TOP);
+    // Moving the later tile's start edge trades size between the two; where the layout cannot move it, the earlier
+    // tile's end edge is the same boundary.
+    if (!moveTiledEdge(after, horizontal ? WLR_EDGE_LEFT : WLR_EDGE_TOP, travel)) {
+      moveTiledEdge(before, horizontal ? WLR_EDGE_RIGHT : WLR_EDGE_BOTTOM, travel);
+    }
+  }
+
+  void Workspace::stretchTiledEdge(View& view, uint32_t edge) {
+    if (scrollingLayout() == nullptr) {
+      return;
+    }
+    const bool horizontal = (edge & (WLR_EDGE_LEFT | WLR_EDGE_RIGHT)) != 0;
+    const bool towardsEnd = (edge & (WLR_EDGE_RIGHT | WLR_EDGE_BOTTOM)) != 0;
+    const auto span = [horizontal](const wlr_box& box) {
+      return horizontal ? std::pair{box.x, box.x + box.width} : std::pair{box.y, box.y + box.height};
+    };
+    const auto [start, end] = span(m_layout->tileBox(&view));
+    const auto [areaStart, areaEnd] = span(tiledArea());
+    const int pad = m_layoutConfig.edgePad;
+    const int space = towardsEnd ? areaEnd - pad - end : start - areaStart - pad;
+    const int column = m_layout->columnOf(&view);
+    const double width = m_layout->widthFraction(column);
+    if (space <= 0
+        || !moveTiledEdge(view, edge, towardsEnd ? space : -space)
+        || width >= 1.0
+        || m_layout->widthFraction(column) < 1.0) {
+      return;
+    }
+    // A stretch that fills the width is a maximize, so unmaximizing gives the column its old width back.
+    m_layout->setWidthFraction(column, width);
+    setColumnFullWidth(view, true, true);
   }
 
   bool Workspace::toggleFocusedFullWidth() {
@@ -3059,7 +3277,6 @@ namespace umbriel {
     if (m_scratchpad) {
       return;
     }
-    const Cursor* cursor = m_group->server()->cursor();
     for (View* view : m_views) {
       if (view->pinned()) {
         continue;
@@ -3068,7 +3285,7 @@ namespace umbriel {
       // Persistent resting state: an inactive workspace keeps its nodes disabled so the shared scene never renders them
       // on any output. Active (and in-transition) views are enabled + clipped to their home output by
       // syncViewPresentation (arrange / slide).
-      if (!m_active && !m_inSwitchTransition && (cursor == nullptr || !cursor->isDraggingView(view))) {
+      if (!m_active && !m_inSwitchTransition && !view->dragPresentationOwnsVisibility()) {
         view->setNodeEnabled(false);
       }
     }
@@ -3079,6 +3296,13 @@ namespace umbriel {
   }
 
   void Workspace::beginSwitchTransition() {
+    // This workspace's trees start travelling here, and a wait parked under the
+    // shared drag tree is outside them: land it while everything still rests.
+    for (View* view : m_views) {
+      if (!view->pinned()) {
+        view->flushReleaseRehome();
+      }
+    }
     m_inSwitchTransition = true;
     wlr_box clip{};
     if (m_group != nullptr && m_group->output() != nullptr) {
@@ -3105,7 +3329,9 @@ namespace umbriel {
 
   void Workspace::showSwitchViews() {
     for (View* view : m_switchViews) {
-      if (!m_active) {
+      // The drag tree presents this window; revealing it here would put it back
+      // under a workspace that just went away.
+      if (!m_active && !view->dragPresentationOwnsVisibility()) {
         view->setNodeEnabled(true);
       }
     }
@@ -3114,11 +3340,15 @@ namespace umbriel {
   void Workspace::setSlideOffset(double x, double y) {
     m_slideOffsetX = static_cast<int>(std::lround(x));
     m_slideOffsetY = static_cast<int>(std::lround(y));
+    m_slideFractionX = x - m_slideOffsetX;
+    m_slideFractionY = y - m_slideOffsetY;
     if (m_tree != nullptr) {
       wlr_scene_node_set_position(&m_tree->node, m_slideOffsetX, m_slideOffsetY);
+      wlr_scene_node_set_fractional_transform(&m_tree->node, m_slideFractionX, m_slideFractionY, 1.0, 1.0);
     }
     if (m_fullscreenTree != nullptr) {
       wlr_scene_node_set_position(&m_fullscreenTree->node, m_slideOffsetX, m_slideOffsetY);
+      wlr_scene_node_set_fractional_transform(&m_fullscreenTree->node, m_slideFractionX, m_slideFractionY, 1.0, 1.0);
     }
     for (View* view : m_views) {
       if (!view->pinned() && view->mapped()) {

@@ -244,6 +244,8 @@ namespace umbriel {
     // Canonical box currently presented by this view. The normal scene and overview cards both project this state, so
     // position and size transitions cannot diverge between the two render paths.
     const wlr_box& presentedBox() const { return m_presentedBox; }
+    // Effective layout-coordinate content box, including ancestor presentation corrections.
+    wlr_fbox fractionalPresentedBox() const;
     float presentedOpacity() const { return effectiveOpacity(); }
     // The drop shadow the scene draws for this view, and whether it sits in the workspace's tile shadow layer rather
     // than under the view's own frame. Overview cards mirror it so they match the window they swap with.
@@ -341,6 +343,9 @@ namespace umbriel {
     // A member of a tabbed column other than the one it shows. It keeps its layout slot and stays mapped and configured
     // at that size, but its frame stays disabled whatever else asks to enable it.
     void setTabHidden(bool hidden);
+    // True while a live drag presentation decides the view's visibility. A workspace
+    // must not show or hide a view this returns true for.
+    bool dragPresentationOwnsVisibility() const;
     bool tabHidden() const { return m_tabHidden; }
     // Minimized: hidden, but keeping its workspace, floating box, stacking slot, and foreign-toplevel handles. Focusing
     // the window shows it again.
@@ -377,9 +382,11 @@ namespace umbriel {
     // Per-frame presentation of a layout-assigned tiled slot. Remembers the unscaled logical box underneath an
     // opening popin or zoom.
     void presentTiledBox(const wlr_box& box);
+    void presentTiledBox(const wlr_fbox& box);
     // Present `box` carrying whatever opening inset is running: position the node, adopt the presented size, refresh
     // the derived chrome. Width and height are clamped to at least 1.
     void presentBox(const wlr_box& box);
+    void presentBox(const wlr_fbox& box);
     // Keep a fresh tiled opener invisible from map until the admitting arrange places it. Resuming starts a fresh
     // windows_in at that slot.
     void deferTiledOpening();
@@ -601,7 +608,8 @@ namespace umbriel {
     bool canUseRegionGeometry() const;
 
     // Move the frame, and a lent shadow with it.
-    void setScenePosition(int x, int y);
+    void setScenePosition(double x, double y);
+    void syncFractionalPresentation();
     // Shared by both constructors once the role pointer is set.
     void initCommon();
     // Role mechanism behind the opening and configure paths.
@@ -811,7 +819,7 @@ namespace umbriel {
     // A floating window that opens with an inset scales from the box it rests in at the size its client last drew, so
     // a client that resizes itself while opening grows toward its new size instead of being squeezed into the old one.
     bool floatingOpeningActive() const;
-    wlr_box floatingOpeningBox() const;
+    wlr_fbox floatingOpeningBox() const;
     // A built-in popin, zoom, or slide open offsets the presented box inside the box the layout assigned it, until
     // the fade that drives it reaches rest.
     bool openingInsetPending() const { return m_openingScale < 1.0 || m_openingSlide != 0; }
@@ -823,15 +831,16 @@ namespace umbriel {
     // its usable area while its layout position stays where it rests.
     bool minimizeInsetActive() const { return m_minimizeFade && !m_tiled && !layoutFullscreen(); }
     // `box` with that inset applied, else `box` itself. Both extents are at least 1.
-    wlr_box openingInsetBox(const wlr_box& box) const;
+    wlr_fbox openingInsetBox(const wlr_fbox& box) const;
     // The output box a fullscreen view rests in, carrying the scrolling column offset its workspace applies.
     wlr_box fullscreenLayoutBox() const;
     // Position the node at `box` with any opening inset applied and adopt that presented size, without refreshing the
     // chrome derived from it.
     void placePresentedBox(const wlr_box& box);
-    // Unscaled logical box underneath an active tiled windows_in presentation. Once another layout change arrives, the
-    // view can retain its lifecycle effect while this box participates independently in windows_move.
-    std::optional<wlr_box> openingLayoutBox() const;
+    void placePresentedBox(const wlr_fbox& box);
+    // Last fractional tiled box before the opening inset. A retarget starts here
+    // while windows_in can retain its independent lifecycle effect.
+    std::optional<wlr_fbox> tiledMotionPresentationBox() const;
     // Drop the opening inset and put the node back on its resting origin; the caller settles the presented size.
     void dropOpeningInset();
     // Fade toward the current minimized state from wherever the window is drawn; the node stays enabled until a
@@ -871,6 +880,19 @@ namespace umbriel {
     void setDragPhysicsGrab(double localX, double localY);
     void moveDragPhysics(double dx, double dy);
     void endDragPhysics();
+    // True while the physics sheet is displaced from its resting box: grabbed,
+    // or still settling after the release.
+    bool dragSheetDisplaced() const;
+    // True while the drag tree actively presents this view: held by the cursor,
+    // or still displaced after the release. Resting under the drag tree once the
+    // spring settles is not presentation.
+    bool dragPresented() const;
+    // The release's say over where the view rests: the window closes when the
+    // release handler ends, flush lands the wait immediately.
+    void closeReleaseRehomeWindow();
+    void flushReleaseRehome();
+    // True while another view rests under the drag tree.
+    bool dragTreeOccupied() const;
     // Refits the sheet to the content tree's drawn bounds when they changed, or when the grab moved.
     void fitDragPhysics(bool grabMoved);
     struct DragFit {
@@ -886,7 +908,9 @@ namespace umbriel {
     // Kick the owning output so an animation started outside a frame gets ticked.
     void scheduleFrame();
     void cancelSizeAnimation();
-    void updateFullscreenPresentation(int width, int height, bool centerDrawn = false);
+    void updateFullscreenPresentation(int width, int height, bool centerDrawn = false, uint32_t endEdges = 0);
+    // The tile edges an edge drag keeps the client's last frame against: those opposite a start edge that moved.
+    uint32_t edgeDragEndEdges(const wlr_box& target);
     // Apply subsurface clip to the toplevel surface only, not xdg popup children.
     void setSurfaceTreeClip(const wlr_box* clip);
     void unconstrainPopup(wlr_xdg_popup* popup);
@@ -949,9 +973,25 @@ namespace umbriel {
     void syncFocusShade();
     void releaseDialog();
     [[nodiscard]] bool inheritScratchpadFromParent(bool restoreTiled);
-    void syncTransientSceneParent();
+    // Re-homes this node under the tree its transient parent now lives in. Returns true when the move changed the
+    // view's presentation tree, so the caller re-homes the subtree and collapses the drag elevation.
+    bool syncTransientSceneParent();
+    // The one reparent policy: waits out a displaced sheet, moves the node with its shadow and X11 state, and returns
+    // whether the move entered or left a presentation tree (the drag tree or a pinned root), so the caller re-homes
+    // the transient subtree. The caller owns that subtree.
+    bool applySceneParent(wlr_scene_tree* parent);
+    // True while this node rests under the server's pinned tree, which every output's pinned root hangs from.
+    bool underPinnedRoot() const;
+    // The parent whose landing or unpin re-homes this view: the transient parent when the chain holds, else the
+    // declared parent while a drag or pinned presentation carries it across a workspace change.
+    View* rehomeParent() const;
+    // Lowers the drag tree under its icons once no drag-presented view is left in it.
+    void demoteDragTreeIfIdle();
     // Appends the frames a raise of this transient tree lifts, in the order it lifts them.
     void collectTransientTree(std::vector<wlr_scene_node*>& frames);
+    // The one transient walk: re-homes each node, and appends it when `frames` is given. An attached dialog's subtree
+    // is skipped, because its parent's own frame already carries it.
+    void walkTransientTree(std::vector<wlr_scene_node*>* frames, int depth);
     void updateForeignIdentity();
     void updateForeignState();
     void enterForeignOutput();
@@ -1090,6 +1130,8 @@ namespace umbriel {
     bool m_deferXwaylandConfigure = false;
     bool m_xwaylandResizeConfigurePending = false;
     bool m_pointerResizeSettling = false;
+    // The tile box when the current edge drag first presented it.
+    std::optional<wlr_box> m_edgeDragStart;
     // applyPresentedCrop programmed the buffer; the surface clip alone no longer describes it.
     bool m_presentedCropActive = false;
     std::optional<std::string> m_xdgTag;
@@ -1144,8 +1186,18 @@ namespace umbriel {
     std::vector<class Popup*> m_flatPopups;
 
     ViewPresentation m_presentation;
+    PositionPixelAlignment m_positionAlignmentX;
+    PositionPixelAlignment m_positionAlignmentY;
+    double m_fractionalX = 0;
+    double m_fractionalY = 0;
     DragPhysics m_dragPhysics;
     double m_dragPhysicsMsec = 0; // animation clock at the sheet's last tick
+    // The resting re-home requested while the released sheet was still
+    // displaced (setSceneParent defers it); applied when the spring settles.
+    wlr_scene_tree* m_pendingHomeParent = nullptr;
+    // Armed for one release flow: setSceneParent absorbs the reparents the
+    // release issues until closeReleaseRehomeWindow() ends the flow.
+    bool m_releaseRehomeArmed = false;
     // The frame-local grab and the content tree's drawn bounds the sheet was last fitted to.
     double m_dragGrabX = 0;
     double m_dragGrabY = 0;
@@ -1157,9 +1209,9 @@ namespace umbriel {
     uint64_t m_resizeCrossfadeTransitionId = 0;
     wlr_box m_presentedBox{};
     ClientSize m_ipcContentSize;
-    // Last unscaled box supplied by the workspace. A tiled popin or zoom presents an inset inside this logical box,
-    // so a later layout change must animate from the logical box rather than scaling the inset a second time.
-    wlr_box m_presentedTiledBox{};
+    // Last fractional slot supplied by the workspace, before a tiled popin or zoom
+    // applies its inset. Retargeting must not scale that inset a second time.
+    wlr_fbox m_presentedTiledBox{};
     wlr_foreign_toplevel_handle_v1* m_foreign = nullptr;
     wlr_ext_foreign_toplevel_handle_v1* m_extForeign = nullptr;
     wlr_output* m_foreignOutput = nullptr;

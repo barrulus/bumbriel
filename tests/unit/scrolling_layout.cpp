@@ -479,6 +479,26 @@ UMBRIEL_TEST(horizontalResizeRecentersAnUnderfullStripImmediately) {
   );
 }
 
+UMBRIEL_TEST(aResizeLimitedToTheViewportStopsAtTheMaximizedWidth) {
+  for (const bool limited : {false, true}) {
+    Fixture fixture;
+    fixture.addColumns(1);
+    fixture.layout.arrange(kUsable);
+    auto resize = fixture.layout.beginResize(stub(0), WLR_EDGE_RIGHT, kUsable);
+    CHECK(resize != nullptr);
+    if (resize == nullptr) {
+      return;
+    }
+    if (limited) {
+      resize->limitToViewport();
+    }
+    resize->applyDelta(2000.0, 0.0, kUsable);
+    fixture.layout.arrange(kUsable);
+    const int width = fixture.layout.targetBox(stub(0)).width;
+    CHECK(limited ? width == kViewport : width > kViewport);
+  }
+}
+
 UMBRIEL_TEST(leftwardResizeGrowsCurrentColumnAfterPreviousHitsMinimumWidth) {
   Fixture fixture;
   fixture.addColumns(2);
@@ -564,18 +584,51 @@ UMBRIEL_TEST(resizeEdgesComeFromTileThirds) {
   CHECK_EQ(fixture.layout.resizeEdgesAt(stub(1), 700, 650), static_cast<uint32_t>(WLR_EDGE_LEFT | WLR_EDGE_BOTTOM));
 }
 
-UMBRIEL_TEST(firstColumnLeftEdgeStaysFixedWithoutCentering) {
-  Fixture fixed;
-  fixed.config.scrolling.centerUnderfullStrip = false;
-  fixed.addColumns(1);
-  fixed.layout.arrange(kUsable);
-  CHECK_EQ(fixed.layout.resizeEdgesAt(stub(0), 60, 360), 0U);
-  CHECK_EQ(fixed.layout.resizeEdgesAt(stub(0), 60, 60), static_cast<uint32_t>(WLR_EDGE_TOP));
+UMBRIEL_TEST(onlyAnEdgeDragMovesTheFirstColumnLeftEdgeWhichReturnsToTheStart) {
+  Fixture fixture;
+  fixture.config.scrolling.centerUnderfullStrip = false;
+  fixture.addColumns(1);
+  fixture.layout.arrange(kUsable);
+  const wlr_box before = fixture.layout.targetBox(stub(0));
+  CHECK_EQ(fixture.layout.sanitizeResizeEdges(stub(0), WLR_EDGE_LEFT), 0U);
+  CHECK_EQ(fixture.layout.sanitizeEdgeDragEdges(stub(0), WLR_EDGE_LEFT), static_cast<uint32_t>(WLR_EDGE_LEFT));
 
-  Fixture centered;
-  centered.addColumns(1);
-  centered.layout.arrange(kUsable);
-  CHECK_EQ(centered.layout.resizeEdgesAt(stub(0), 60, 360), static_cast<uint32_t>(WLR_EDGE_LEFT));
+  auto resize = fixture.layout.beginResize(stub(0), WLR_EDGE_LEFT, kUsable);
+  CHECK(resize != nullptr);
+  if (resize == nullptr) {
+    return;
+  }
+  resize->applyDelta(150.0, 0.0, kUsable);
+  fixture.layout.arrange(kUsable);
+  CHECK_EQ(fixture.layout.targetBox(stub(0)).x, before.x + 150);
+
+  fixture.layout.reevaluateColumn(0, kViewport);
+  fixture.layout.arrange(kUsable);
+  const wlr_box after = fixture.layout.targetBox(stub(0));
+  CHECK_EQ(after.x, before.x);
+  CHECK_EQ(after.width, before.width - 150);
+}
+
+UMBRIEL_TEST(closingTheStartGapSlidesTheRowUp) {
+  Fixture fixture;
+  fixture.addColumns(1);
+  fixture.layout.arrange(kUsable);
+  const wlr_box before = fixture.layout.targetBox(stub(0));
+  auto resize = fixture.layout.beginResize(stub(0), WLR_EDGE_TOP, kUsable);
+  CHECK(resize != nullptr);
+  if (resize == nullptr) {
+    return;
+  }
+  resize->applyDelta(0.0, 150.0, kUsable);
+  fixture.layout.arrange(kUsable);
+  const wlr_box dragged = fixture.layout.targetBox(stub(0));
+  CHECK_EQ(dragged.y, before.y + 150);
+
+  resize->closeStartGap();
+  fixture.layout.arrange(kUsable);
+  const wlr_box after = fixture.layout.targetBox(stub(0));
+  CHECK_EQ(after.y, before.y);
+  CHECK_EQ(after.height, dragged.height);
 }
 
 UMBRIEL_TEST(widthFractionsAreClamped) {
@@ -1069,6 +1122,46 @@ UMBRIEL_TEST(centerFocusedCentersAnInteriorColumn) {
       + fixture.layout.columnWidth(1, kViewport) / 2
       - static_cast<int>(std::lround(fixture.layout.scroll()));
   CHECK_EQ(centeredX, kViewport / 2);
+  CHECK(fixture.layout.centeredRest());
+}
+
+UMBRIEL_TEST(centeringRestsOnWholePixelsWithAnOddLeftoverExtent) {
+  Fixture fixture;
+  fixture.addColumns(3);
+  fixture.config.scrolling.centerFocused = CenterFocusedColumn::Always;
+  constexpr int width = 625;
+  constexpr double halfMargin = (kViewport - width) / 2.0;
+
+  for (const int column : {0, 1}) {
+    CHECK(fixture.layout.setWidthFromPixels(column, kViewport, width));
+    CHECK_EQ(fixture.layout.columnWidth(column, kViewport), width);
+    const double expected = std::round(fixture.layout.columnX(column, kViewport) - halfMargin);
+
+    fixture.layout.ensureVisible(column, kViewport);
+    CHECK_EQ(fixture.layout.scroll(), expected);
+
+    fixture.layout.setScroll(0.0);
+    CHECK(fixture.layout.centerColumn(column, kViewport));
+    CHECK_EQ(fixture.layout.scroll(), expected);
+  }
+}
+
+UMBRIEL_TEST(scrollPresentationUsesFractionsOnlyDuringDirectManipulation) {
+  Fixture fixture;
+  fixture.addColumns(3);
+
+  fixture.layout.setInteractiveScroll(100.75);
+  CHECK_EQ(fixture.layout.scroll(), 100.75);
+  CHECK_EQ(fixture.layout.scrollPresentationOffset(), 0.25);
+
+  CHECK(fixture.layout.settleScroll());
+  CHECK_EQ(fixture.layout.scroll(), 101.0);
+  CHECK_EQ(fixture.layout.scrollPresentationOffset(), 0.0);
+  CHECK(!fixture.layout.settleScroll());
+
+  fixture.layout.setScroll(-100.5, true);
+  CHECK_EQ(fixture.layout.scroll(), -101.0);
+  CHECK_EQ(fixture.layout.scrollPresentationOffset(), 0.0);
   CHECK(fixture.layout.centeredRest());
 }
 
@@ -1946,15 +2039,6 @@ UMBRIEL_TEST(verticalArrangeShiftsLanesByTheScrollOffset) {
   CHECK_EQ(scrolled.y, unscrolled.y - 100);
 }
 
-UMBRIEL_TEST(verticalFirstLaneTopEdgeStaysFixedWithoutCentering) {
-  Fixture fixture(ScrollingDirection::Vertical);
-  fixture.config.scrolling.centerUnderfullStrip = false;
-  fixture.addColumns(1);
-  const uint32_t edges = fixture.layout.sanitizeResizeEdges(stub(0), WLR_EDGE_TOP | WLR_EDGE_LEFT);
-  CHECK_EQ(edges & WLR_EDGE_TOP, uint32_t{0});
-  CHECK((edges & WLR_EDGE_LEFT) != 0);
-}
-
 UMBRIEL_TEST(verticalResizeBottomEdgeGrowsTheLaneWithDy) {
   Fixture fixture(ScrollingDirection::Vertical);
   fixture.addColumns(1);
@@ -2082,11 +2166,9 @@ UMBRIEL_TEST(snapshotKeepsTheAnchorAtTheSameRelativePositionOnANewViewport) {
   restored.layout.restoreSnapshotViewport(*capture.snapshot, newViewport, false);
   restored.layout.arrange(newUsable);
 
-  const double actualFraction = (restored.layout.columnX(anchor, newViewport)
-                                 + restored.layout.columnWidth(anchor, newViewport) / 2.0
-                                 - restored.layout.scroll())
-      / newViewport;
-  CHECK_NEAR(actualFraction, expectedFraction, 1e-9);
+  const double anchorCenter =
+      restored.layout.columnX(anchor, newViewport) + restored.layout.columnWidth(anchor, newViewport) / 2.0;
+  CHECK_EQ(restored.layout.scroll(), std::round(anchorCenter - expectedFraction * newViewport));
   CHECK(restored.layout.scroll() >= 0.0);
   CHECK(restored.layout.scroll() <= restored.layout.maxScroll(newViewport));
 }

@@ -31,9 +31,11 @@
 #include <cmath>
 #include <drm_fourcc.h>
 #include <format>
+#include <limits>
 #include <map>
 #include <nlohmann/json.hpp>
 #include <print>
+#include <ranges>
 #include <sstream>
 #include <string>
 #include <utility>
@@ -237,6 +239,97 @@ namespace umbriel {
     }
     audio[FX_AUDIO_BANDS] = 1.0F;
     return audio;
+  }
+
+  std::optional<LiveEffectUniforms> IpcCommands::parseLiveEffectUniforms(const nlohmann::json& request) {
+    if (!request.is_object()
+        || request.size() != 5
+        || !request.contains("cmd")
+        || !request["cmd"].is_string()
+        || request["cmd"] != "effect-uniforms"
+        || !request.contains("version")
+        || !request["version"].is_number_integer()
+        || request["version"] != 1
+        || !request.contains("kind")
+        || !request["kind"].is_string()
+        || request["kind"] != "screen"
+        || !request.contains("output")
+        || !request["output"].is_string()
+        || !request.contains("uniforms")
+        || !request["uniforms"].is_array()) {
+      return std::nullopt;
+    }
+    LiveEffectUniforms snapshot;
+    snapshot.output = request["output"].get<std::string>();
+    if (snapshot.output.empty()
+        || snapshot.output.size() > 128
+        || request["uniforms"].empty()
+        || request["uniforms"].size() > kMaxLiveEffectUniforms) {
+      return std::nullopt;
+    }
+
+    for (const auto& item : request["uniforms"]) {
+      if (!item.is_object()
+          || item.size() != 3
+          || !item.contains("name")
+          || !item["name"].is_string()
+          || !item.contains("type")
+          || !item["type"].is_string()
+          || !item.contains("value")) {
+        return std::nullopt;
+      }
+      const auto& name = item["name"].get_ref<const std::string&>();
+      const auto& type = item["type"].get_ref<const std::string&>();
+      if (name.empty()
+          || name.size() >= FX_UNIFORM_NAME_MAX
+          || name.starts_with("umbriel_")
+          || (!std::isalpha(static_cast<unsigned char>(name[0])) && name[0] != '_')
+          || !std::ranges::all_of(name.substr(1), [](unsigned char c) { return std::isalnum(c) || c == '_'; })) {
+        return std::nullopt;
+      }
+      for (size_t i = 0; i < snapshot.count; ++i) {
+        if (name == snapshot.uniforms[i].name) {
+          return std::nullopt;
+        }
+      }
+      enum fx_uniform_type kind = FX_UNIFORM_FLOAT;
+      unsigned components = 1;
+      if (type == "vec2") {
+        kind = FX_UNIFORM_VEC2;
+        components = 2;
+      } else if (type == "vec3") {
+        kind = FX_UNIFORM_VEC3;
+        components = 3;
+      } else if (type == "vec4") {
+        kind = FX_UNIFORM_VEC4;
+        components = 4;
+      } else if (type != "float") {
+        return std::nullopt;
+      }
+      const auto& value = item["value"];
+      if (components == 1 ? !value.is_number() : (!value.is_array() || value.size() != components)) {
+        return std::nullopt;
+      }
+      fx_uniform& uniform = snapshot.uniforms[snapshot.count];
+      std::ranges::copy(name, uniform.name);
+      uniform.type = kind;
+      uniform.count = 1;
+      for (unsigned i = 0; i < components; ++i) {
+        const auto& component = components == 1 ? value : value[i];
+        if (!component.is_number()) {
+          return std::nullopt;
+        }
+        const double number = component.get<double>();
+        if (!std::isfinite(number)
+            || number < -std::numeric_limits<float>::max()
+            || number > std::numeric_limits<float>::max()) {
+          return std::nullopt;
+        }
+        uniform.floats[i] = static_cast<float>(number);
+      }
+      ++snapshot.count;
+    }
+    return snapshot;
   }
 
   namespace {
@@ -1054,6 +1147,9 @@ namespace umbriel {
             {"id", workspace->id()},
             {"name", workspace->name()},
             {"named", workspace->named()},
+            {"persistent", workspace->persistent()},
+            {"home_output",
+             workspace->homeOutput().empty() ? nlohmann::json(nullptr) : nlohmann::json(workspace->homeOutput())},
             {"index", workspace->index() + 1},
             {"output", output->wlr()->name},
             {"active", workspace->active()},
@@ -1068,6 +1164,32 @@ namespace umbriel {
             {"layout_override", workspace->layoutModeOverride().has_value()},
         });
       }
+    }
+    for (const auto& workspace : server.unattachedWorkspaces()) {
+      const auto& views = workspace->allViews();
+      const View* focusedView = workspace->focusedView();
+      const char* focusedId =
+          focusedView != nullptr && focusedView->mapped() ? focusedView->extForeignIdentifier() : nullptr;
+      workspaces.push_back({
+          {"id", workspace->id()},
+          {"name", workspace->name()},
+          {"named", workspace->named()},
+          {"persistent", workspace->persistent()},
+          {"home_output",
+           workspace->homeOutput().empty() ? nlohmann::json(nullptr) : nlohmann::json(workspace->homeOutput())},
+          {"index", nullptr},
+          {"output", nullptr},
+          {"active", false},
+          {"previous", false},
+          {"focused", false},
+          {"occupied", workspace->occupied()},
+          {"window_count",
+           std::ranges::count_if(views, [](const View* view) { return view->mapped() && !view->pinned(); })},
+          {"focused_window", focusedId != nullptr ? focusedId : ""},
+          {"urgent", std::ranges::any_of(views, [](const View* view) { return view->urgent(); })},
+          {"layout", std::string(layoutModeName(workspace->layoutMode()))},
+          {"layout_override", workspace->layoutModeOverride().has_value()},
+      });
     }
     return nlohmann::json{{"ok", workspaces}};
   }

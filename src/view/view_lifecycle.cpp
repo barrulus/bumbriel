@@ -803,6 +803,15 @@ namespace umbriel {
     m_dragSlotBound = false;
     // The snapshot holds the frozen deformation; the live sheet ends here.
     m_dragPhysics = DragPhysics{};
+    // Land the resting tree so a later remap cannot reappear unclipped under the
+    // drag tree. homeTree() is authoritative: the states above are already stripped.
+    const bool needsRehome =
+        m_pendingHomeParent != nullptr || m_sceneTree->node.parent == m_server->sceneRoots().tree(SceneRoot::Drag);
+    m_releaseRehomeArmed = false;
+    m_pendingHomeParent = nullptr;
+    if (needsRehome) {
+      setSceneParent(homeTree());
+    }
     // The window slots leave with the snapshot; a remap binds them again.
     if (m_effects.needsSurface()) {
       wlr_surface* surface = rootSurface();
@@ -1127,10 +1136,7 @@ namespace umbriel {
         // The request policy sees the opening placement before m_tiled and layout membership are committed.
         openingState.floating = !wantTiled;
         openingState.alone = openingAlone;
-        const ResolvedWindowRule fullscreenRule = resolveWindowRules(
-            config(), ruleText(appId()), ruleText(title()), m_xdgTag, m_contentType, openingState, m_server->uptimeMs()
-        );
-        wantWindowedFullscreen = fullscreenRule.windowedFullscreen.value_or(false);
+        wantWindowedFullscreen = resolveRulesForOpening(openingState).windowedFullscreen.value_or(false);
       }
       const bool wantFullscreen =
           (clientFullscreen && !wantWindowedFullscreen) || rule.defaultFullscreen.value_or(false);
