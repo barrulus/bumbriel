@@ -37,7 +37,7 @@ static bool test_scratch_pool_eviction(struct fixture* fixture) {
   // Frame 1: active blur allocates scratch buffers.
   bool rendered = false;
   render_frame(fixture, scene_output, &rendered);
-  struct fx_renderer_stats s1 = fx_renderer_get_stats_for_test(fixture->renderer);
+  struct fx_renderer_stats s1 = fx_renderer_get_stats(fixture->renderer);
   ok &= check(rendered, "frame 1 rendered");
   ok &= check(s1.live_scratch_bytes > 0, "scratch pool populated after blur frame");
   ok &= check(s1.alloc_count > 0, "frame 1 allocated scratch buffers");
@@ -46,7 +46,7 @@ static bool test_scratch_pool_eviction(struct fixture* fixture) {
   const float bg_color2[4] = {0.25f, 0.3f, 0.4f, 1.0f};
   wlr_scene_rect_set_color(bg, bg_color2);
   render_frame(fixture, scene_output, &rendered);
-  struct fx_renderer_stats s2 = fx_renderer_get_stats_for_test(fixture->renderer);
+  struct fx_renderer_stats s2 = fx_renderer_get_stats(fixture->renderer);
   ok &= check(rendered, "frame 2 rendered");
   ok &= check(s2.alloc_count == s1.alloc_count, "frame 2 reused scratch pool without allocating");
   ok &= check(s2.live_scratch_bytes > 0, "scratch pool still live after frame 2");
@@ -62,7 +62,7 @@ static bool test_scratch_pool_eviction(struct fixture* fixture) {
     }
     wlr_scene_node_set_enabled(&blur->node, true);
     render_frame(fixture, scene_output, &rendered);
-    struct fx_renderer_stats reused = fx_renderer_get_stats_for_test(fixture->renderer);
+    struct fx_renderer_stats reused = fx_renderer_get_stats(fixture->renderer);
     ok &= check(rendered, "intermittent blur rendered");
     ok &= check(reused.alloc_count == s2.alloc_count, "intermittent blur reused retained scratch");
     ok &= check(reused.live_scratch_bytes == s2.live_scratch_bytes, "retention did not grow scratch pool");
@@ -110,8 +110,7 @@ static bool test_scratch_pool_eviction(struct fixture* fixture) {
 
   {
     ok &= check(
-        fx_renderer_get_stats_for_test(fixture->renderer).live_scratch_bytes > 0,
-        "retained scratch survives two idle frames"
+        fx_renderer_get_stats(fixture->renderer).live_scratch_bytes > 0, "retained scratch survives two idle frames"
     );
     for (int i = 2; i < FX_SCRATCH_IDLE_FRAME_LIMIT; i++) {
       float color[4] = {0.4f + i * 0.01f, 0.3f, 0.4f, 1.0f};
@@ -121,7 +120,7 @@ static bool test_scratch_pool_eviction(struct fixture* fixture) {
     }
   }
 
-  struct fx_renderer_stats s_idle = fx_renderer_get_stats_for_test(fixture->renderer);
+  struct fx_renderer_stats s_idle = fx_renderer_get_stats(fixture->renderer);
   ok &= check(s_idle.live_scratch_bytes == 0, "scratch pool evicted after configured idle frames");
 
   wlr_scene_output_destroy(scene_output);
@@ -151,7 +150,7 @@ static bool test_persistent_cache_eviction(struct fixture* fixture) {
 
   bool rendered = false;
   render_frame(fixture, scene_output, &rendered);
-  struct fx_renderer_stats s1 = fx_renderer_get_stats_for_test(fixture->renderer);
+  struct fx_renderer_stats s1 = fx_renderer_get_stats(fixture->renderer);
   ok &= check(rendered, "active optimized blur frame rendered");
   ok &= check(s1.live_cache_bytes > 0, "persistent cache populated after optimized blur frame");
 
@@ -169,7 +168,7 @@ static bool test_persistent_cache_eviction(struct fixture* fixture) {
   render_frame(fixture, scene_output, &rendered);
   ok &= check(rendered, "idle frame 2 rendered");
 
-  struct fx_renderer_stats s_idle = fx_renderer_get_stats_for_test(fixture->renderer);
+  struct fx_renderer_stats s_idle = fx_renderer_get_stats(fixture->renderer);
   ok &= check(s_idle.live_cache_bytes == 0, "persistent cache evicted after 2 idle frames");
 
   wlr_scene_output_destroy(scene_output);
