@@ -151,7 +151,10 @@ namespace umbriel {
       View* focused = seatFocusedWindow(server);
       Workspace* workspace = focused != nullptr ? focused->workspace() : windowActionWorkspace(server);
       // Pinned windows can retain membership in an inactive workspace on their output.
-      return workspace != nullptr && !workspace->scratchpad() ? workspace->group()->active() : workspace;
+      if (workspace != nullptr && !workspace->scratchpad()) {
+        return workspace->attached() ? workspace->group()->active() : windowActionWorkspace(server);
+      }
+      return workspace;
     }
 
     // Window IDs are ext-foreign-toplevel identifiers, the same strings
@@ -230,77 +233,78 @@ namespace umbriel {
       return focusedWindow(server);
     }
 
-    // Move `view` to `target` (possibly on another output), activate the target workspace, and focus the view. Floats
-    // land proportionally via their remembered usable-area fraction. With `follow` clear the window lands on `target`
-    // while the seat stays on the source workspace and the cursor stays where it was.
-    void moveViewToWorkspace(Server& server, View& view, Workspace& target, bool follow = true) {
-      Workspace* source = view.workspace();
-      const bool workspaceChanged = source != &target;
-      ScratchpadManager* scratchpad = server.scratchpadManager();
-      const bool fromScratchpad = scratchpad != nullptr && scratchpad->contains(&view);
-      Output* sourceOutput = fromScratchpad                 ? scratchpad->outputFor(&view)
-          : source != nullptr && source->group() != nullptr ? source->group()->output()
-                                                            : nullptr;
-      if (fromScratchpad && !scratchpad->restoreToWorkspace(&view, &target)) {
-        return;
-      }
-      const bool floating = view.floating();
-      std::optional<double> widthFrac;
-      bool fullWidth = false;
-      if (!floating && target.scrollingLayout() != nullptr) {
-        const ScrollingLayout* sourceLayout = source != nullptr ? source->scrollingLayout() : nullptr;
-        if (sourceLayout != nullptr) {
-          const int column = sourceLayout->columnOf(&view);
-          const auto& columns = sourceLayout->columns();
-          if (column >= 0 && column < static_cast<int>(columns.size())) {
-            const Column& sourceColumn = columns[static_cast<size_t>(column)];
-            widthFrac = sourceColumn.savedWidthFrac > 0.0 ? sourceColumn.savedWidthFrac : sourceColumn.widthFrac;
-            fullWidth = sourceLayout->isFullWidth(column);
-          }
+  } // namespace
+
+  void moveViewToWorkspace(Server& server, View& view, Workspace& target, bool follow) {
+    Workspace* source = view.workspace();
+    const bool workspaceChanged = source != &target;
+    ScratchpadManager* scratchpad = server.scratchpadManager();
+    const bool fromScratchpad = scratchpad != nullptr && scratchpad->contains(&view);
+    Output* sourceOutput = fromScratchpad                 ? scratchpad->outputFor(&view)
+        : source != nullptr && source->group() != nullptr ? source->group()->output()
+                                                          : nullptr;
+    if (fromScratchpad && !scratchpad->restoreToWorkspace(&view, &target)) {
+      return;
+    }
+    const bool floating = view.floating();
+    std::optional<double> widthFrac;
+    bool fullWidth = false;
+    if (!floating && target.scrollingLayout() != nullptr) {
+      const ScrollingLayout* sourceLayout = source != nullptr ? source->scrollingLayout() : nullptr;
+      if (sourceLayout != nullptr) {
+        const int column = sourceLayout->columnOf(&view);
+        const auto& columns = sourceLayout->columns();
+        if (column >= 0 && column < static_cast<int>(columns.size())) {
+          const Column& sourceColumn = columns[static_cast<size_t>(column)];
+          widthFrac = sourceColumn.savedWidthFrac > 0.0 ? sourceColumn.savedWidthFrac : sourceColumn.widthFrac;
+          fullWidth = sourceLayout->isFullWidth(column);
         }
       }
-      if (floating) {
-        view.rememberFloatingPosition();
-      }
-      if (!fromScratchpad) {
-        view.moveToWorkspace(&target, true, LayoutAttachOrigin::MovedView); // layoutAttach self-guards on tiled()
-      }
-      if (workspaceChanged && !view.tiled()) {
-        // layoutAttach only handles tiled arrivals.
-        target.exitFullscreenForIncomingView(&view);
-      }
-      if (widthFrac.has_value()) {
-        ScrollingLayout* targetLayout = target.scrollingLayout();
-        const int column = targetLayout != nullptr ? targetLayout->columnOf(&view) : -1;
-        if (column >= 0) {
-          targetLayout->setWidthFraction(column, *widthFrac);
-          if (fullWidth && !targetLayout->isFullWidth(column)) {
-            targetLayout->toggleFullWidth(column);
-          }
-          target.markArrange(true);
+    }
+    if (floating) {
+      view.rememberFloatingPosition();
+    }
+    if (!fromScratchpad) {
+      view.moveToWorkspace(&target, true, LayoutAttachOrigin::MovedView); // layoutAttach self-guards on tiled()
+    }
+    if (workspaceChanged && !view.tiled()) {
+      // layoutAttach only handles tiled arrivals.
+      target.exitFullscreenForIncomingView(&view);
+    }
+    if (widthFrac.has_value()) {
+      ScrollingLayout* targetLayout = target.scrollingLayout();
+      const int column = targetLayout != nullptr ? targetLayout->columnOf(&view) : -1;
+      if (column >= 0) {
+        targetLayout->setWidthFraction(column, *widthFrac);
+        if (fullWidth && !targetLayout->isFullWidth(column)) {
+          targetLayout->toggleFullWidth(column);
         }
+        target.markArrange(true);
       }
-      if (!follow) {
-        if (floating) {
-          view.restoreFloatingPosition();
-        }
-        // Detaching the view already handed the source workspace's focus to a replacement, so the seat only follows
-        // that replacement; a source left empty clears the keyboard focus, the way an empty workspace does elsewhere.
-        // The cursor deliberately stays put: nothing travelled with the window.
-        if (workspaceChanged) {
-          server.refocus(sourceOutput);
-        }
-        return;
-      }
-      target.group()->activate(&target);
+    }
+    if (!follow) {
       if (floating) {
         view.restoreFloatingPosition();
       }
-      server.focusView(&view, FocusReason::Directional);
+      // Detaching the view already handed the source workspace's focus to a replacement, so the seat only follows
+      // that replacement; a source left empty clears the keyboard focus, the way an empty workspace does elsewhere.
+      // The cursor deliberately stays put: nothing travelled with the window.
       if (workspaceChanged) {
-        finishWorkspaceTransfer(server, view);
+        server.refocus(sourceOutput);
       }
+      return;
     }
+    target.group()->activate(&target);
+    if (floating) {
+      view.restoreFloatingPosition();
+    }
+    server.focusView(&view, FocusReason::Directional);
+    if (workspaceChanged) {
+      finishWorkspaceTransfer(server, view);
+    }
+  }
+
+  namespace {
 
     void rebuildTransferredColumn(Workspace& target, const Column& column, int targetIndex) {
       if (column.views.empty()) {
@@ -503,7 +507,9 @@ namespace umbriel {
     }
 
     bool focusAdjacentOutput(Server& server, Workspace* workspace, wlr_direction direction, std::string* error) {
-      Output* reference = workspace != nullptr && !workspace->scratchpad() ? workspace->group()->output() : nullptr;
+      Output* reference = workspace != nullptr && !workspace->scratchpad() && workspace->attached()
+          ? workspace->group()->output()
+          : nullptr;
       std::string message;
       Output* target = adjacentOutput(server, direction, &message, reference);
       return target != nullptr ? focusOutput(server, *target) : reject(error, std::move(message));
@@ -951,7 +957,7 @@ namespace umbriel {
     template <int Sign> void scrollActiveLayout(Server& server, int multiplier = 1) {
       Workspace* workspace = windowActionWorkspace(server);
       ScrollingLayout* scrolling = workspace != nullptr ? workspace->scrollingLayout() : nullptr;
-      if (scrolling == nullptr || workspace->group()->output() == nullptr) {
+      if (scrolling == nullptr || !workspace->attached() || workspace->group()->output() == nullptr) {
         return;
       }
       const auto step = static_cast<double>(config().layout.scrolling.scrollStep * multiplier);
@@ -981,7 +987,7 @@ namespace umbriel {
       return true;
     }
 
-    template <int Direction> bool actionFocusAdjacent(Server& server, const Keybind& bind, std::string* /*error*/) {
+    template <int Direction> bool actionFocusAdjacent(Server& server, const Keybind& bind, std::string* error) {
       if (bind.wheel != WheelDirection::None && tiledDragActive(server)) {
         scrollActiveLayout<Direction>(server, 2);
         return true;
@@ -989,9 +995,11 @@ namespace umbriel {
       if (Workspace* workspace = focusActionWorkspace(server, bind)) {
         if (View* target = workspace->focusAdjacent(Direction)) {
           focusWindowFromNavigation(server, target);
+          return true;
         }
+        return reject(error, "no focusable window in that direction");
       }
-      return true;
+      return reject(error, "no active workspace");
     }
 
     template <int Direction, wlr_direction WlrDir>
@@ -1075,13 +1083,15 @@ namespace umbriel {
       return true;
     }
 
-    template <int Direction> bool actionFocusVertical(Server& server, const Keybind& bind, std::string* /*error*/) {
+    template <int Direction> bool actionFocusVertical(Server& server, const Keybind& bind, std::string* error) {
       if (Workspace* workspace = focusActionWorkspace(server, bind)) {
         if (View* target = workspace->focusVertical(Direction)) {
           focusWindowFromNavigation(server, target);
+          return true;
         }
+        return reject(error, "no focusable window in that direction");
       }
-      return true;
+      return reject(error, "no active workspace");
     }
 
     template <int Direction>
@@ -1974,6 +1984,9 @@ namespace umbriel {
       if (workspace == nullptr || destination == nullptr) {
         return reject(error, "output has no workspace");
       }
+      if (!workspace->attached()) {
+        return reject(error, "workspace is not attached to any output");
+      }
       if (workspace->group() == destination) {
         return true;
       }
@@ -2007,9 +2020,6 @@ namespace umbriel {
                                             : std::expected<Workspace*, std::string>(activeWorkspace(server));
       if (!workspace) {
         return reject(error, workspace.error());
-      }
-      if (*workspace != nullptr && !(*workspace)->attached()) {
-        return reject(error, "workspace is not attached to any output");
       }
       return moveWorkspaceToOutput(server, *workspace, **target, error);
     }

@@ -77,6 +77,13 @@ UMBRIEL_TEST(ancestorClipAndExclusionStillOwnCurvedInput) {
   CHECK(wlr_scene_node_at(&curved->node, 600, 300, &x, &y) == nullptr);
   CHECK(wlr_scene_node_to_local(&content->node, 600, 300, &x, &y));
   CHECK(wlr_scene_node_at_excluding(&scene->tree.node, 200, 300, &x, &y, &curved->node) == nullptr);
+  CHECK(wlr_scene_node_at_excluding(&curved->node, 200, 300, &x, &y, &clipped->node) == nullptr);
+  CHECK(wlr_scene_node_set_input_transparent(&clipped->node, true));
+  CHECK(wlr_scene_node_at(&scene->tree.node, 200, 300, &x, &y) == nullptr);
+  CHECK(wlr_scene_node_at(&curved->node, 200, 300, &x, &y) == nullptr);
+  CHECK(wlr_scene_node_set_input_transparent(&clipped->node, false));
+  CHECK(wlr_scene_node_at(&scene->tree.node, 200, 300, &x, &y) == &content->node);
+  CHECK(wlr_scene_node_at(&curved->node, 200, 300, &x, &y) == &content->node);
   wlr_scene_node_destroy(&scene->tree.node);
 }
 

@@ -217,6 +217,8 @@ namespace umbriel {
     bool modal = true;
     // A shown pad stays up when its output switches workspace.
     bool sticky = false;
+    // Launches made while the pad is shown join it.
+    bool captureLaunches = true;
     // Layout overrides as in [[workspace]]. Without `mode` the pad uses stacking, not the global [layout] mode.
     WorkspaceLayoutOverrides layout{};
     bool operator==(const ScratchpadConfig&) const = default;
@@ -1268,6 +1270,9 @@ namespace umbriel {
       struct Spread {
         bool allWorkspaces = true;
         bool allOutputs = true;
+        // Live miniatures of the output's workspaces along its workspace-axis edge: click to switch, drop a card to
+        // move its window.
+        bool workspaceStrip = true;
         bool operator==(const Spread&) const = default;
       } spread;
       bool operator==(const Overview&) const = default;

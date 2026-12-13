@@ -174,6 +174,8 @@ namespace umbriel {
     // false and leaves the visual order alone. `settleLayers` decides whether focusing a tiled window settles the
     // floating layer back below fullscreen; hover and maintenance focus pass false to preserve it.
     void setFocusedView(View* view, bool raise = true, bool settleLayers = true);
+    void focusAfterMinimize(View& replacement);
+    void finishMinimizeHandoff();
     void syncFloatingStack(View* view);
     void restackFloatingViews();
     void raiseFloatingLayer();
@@ -364,6 +366,8 @@ namespace umbriel {
     const std::vector<View*>& allViews() const noexcept { return m_views; }
     // Floating frames from back to front, matching their workspace stacking order.
     const std::vector<View*>& floatingStack() const noexcept { return m_floatingStack; }
+    // Every view from back to front, in the order the scene draws their frames across the workspace's trees.
+    std::vector<View*> stackingOrder() const;
     bool hasViews() const { return !m_views.empty(); }
     // Whether the workspace holds a mapped window of its own. Pinned windows belong to the output and only ride along
     // with its active workspace, so they never make a workspace occupied.
@@ -404,6 +408,7 @@ namespace umbriel {
   private:
     void transferTo(WorkspaceGroup& group);
     void syncFloatingLayer();
+    bool hasMinimizeFadeAbove(const View& view) const;
     friend class WorkspaceGroup;
     friend class ScratchpadManager;
 
@@ -486,6 +491,7 @@ namespace umbriel {
     LayoutMode m_layoutMode = LayoutMode::Scrolling;
     std::optional<LayoutMode> m_layoutModeOverride;
     View* m_focusedView = nullptr;
+    bool m_minimizeRaisePending = false;
     // The focus the last show-desktop toggle hid, restored with the windows.
     View* m_showDesktopFocus = nullptr;
     bool m_floatingLayerActive = false;

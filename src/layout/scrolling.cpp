@@ -251,39 +251,49 @@ namespace umbriel {
     }
 
     // A hidden tab does not count: its group keeps its own width while another tab shows.
-    bool columnFillsViewport(const Column& column, const Layout& layout) {
+    std::optional<LayoutConstraints> viewportFill(const Column& column, const Layout& layout) {
+      std::optional<LayoutConstraints> fill;
       for (size_t row = 0; row < column.views.size(); ++row) {
         const View* view = column.views[row];
         if (view == nullptr || column.tabs.hidden(row)) {
           continue;
         }
         const LayoutConstraints constraints = layout.constraintsFor(view);
-        if (constraints.fullscreen || constraints.maximizedToEdges) {
-          return true;
+        if (constraints.fullscreen) {
+          return constraints;
+        }
+        if (constraints.maximizedToEdges) {
+          fill = constraints;
         }
       }
-      return false;
+      return fill;
     }
 
-    // Fullscreen and maximize-to-edges views are presented against the wider
-    // usable area, so they bleed one strut past each end of the strut-inset
-    // strip. The strip reserves that overhang, otherwise the neighboring column
-    // lands underneath the window. Fullscreen is presented against the whole
-    // output, so only its strut share is reserved and it still bleeds over a
-    // layer-shell exclusive zone.
+    bool columnFillsViewport(const Column& column, const Layout& layout) {
+      return viewportFill(column, layout).has_value();
+    }
+
+    // Reserve each part of the column that extends beyond the tiled area, so adjacent columns keep their gap.
+    // An edge-maximized view covers the struts; a fullscreen view also covers the layer-shell exclusive zones.
+    // The view draws no border, so its border share of the gap is dropped.
     struct ColumnBleed {
       int before = 0;
       int after = 0;
     };
 
     ColumnBleed columnBleed(const Column& column, const Layout& layout) {
-      if (!columnFillsViewport(column, layout)) {
+      const auto fill = viewportFill(column, layout);
+      if (!fill) {
         return {};
       }
-      const LayoutStruts& struts = layout.layoutConfig()->struts;
-      const bool vertical = layout.layoutConfig()->scrolling.direction == ScrollingDirection::Vertical;
-      return vertical ? ColumnBleed{.before = struts.top, .after = struts.bottom}
-                      : ColumnBleed{.before = struts.left, .after = struts.right};
+      const ResolvedLayoutConfig& config = *layout.layoutConfig();
+      const LayoutStruts& struts = config.struts;
+      const LayoutStruts insets = fill->fullscreen ? fill->fullscreenInsets : LayoutStruts{};
+      const int border = config.totalGap - config.edgePad;
+      const bool vertical = config.scrolling.direction == ScrollingDirection::Vertical;
+      return vertical
+          ? ColumnBleed{.before = struts.top + insets.top - border, .after = struts.bottom + insets.bottom - border}
+          : ColumnBleed{.before = struts.left + insets.left - border, .after = struts.right + insets.right - border};
     }
 
   } // namespace
@@ -556,8 +566,8 @@ namespace umbriel {
       x += bleed.before + columnWidth(i, viewportPrimary) + gap + bleed.after;
     }
     if (columnIndex >= 0 && end < static_cast<int>(m_columns.size())) {
-      // The column's own leading bleed. Presentation subtracts the same strut,
-      // so the window's leading edge lands where the strip band starts.
+      // The column's own leading bleed. Presentation subtracts the same inset,
+      // so the window starts one gap after the previous column's border.
       x += columnBleed(m_columns[static_cast<size_t>(end)], *this).before;
     }
     return x;

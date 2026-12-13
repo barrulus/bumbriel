@@ -496,19 +496,19 @@ namespace umbriel {
     if (m_unattachedWorkspaces.empty()) {
       return;
     }
-    const auto pickFallback = [this] -> Output* {
-      if (Output* focused = focusedOutput(); focused != nullptr
-          && focused->wlr()->enabled
-          && focused->workspaceGroup() != nullptr
-          && (focused->workspaceGroup()->hasCapacity()
-              || focused->workspaceGroup()->reclaimEmptyAnonymousForCapacity())) {
+    const auto canReceive = [](Output* output) {
+      return output != nullptr
+          && output->desktopEnabled()
+          && output->wlr()->enabled
+          && output->workspaceGroup() != nullptr
+          && (output->workspaceGroup()->hasCapacity() || output->workspaceGroup()->reclaimEmptyAnonymousForCapacity());
+    };
+    const auto pickFallback = [this, &canReceive] -> Output* {
+      if (Output* focused = focusedOutput(); canReceive(focused)) {
         return focused;
       }
       for (const auto& output : m_outputs) {
-        if (output->wlr()->enabled
-            && output->workspaceGroup() != nullptr
-            && (output->workspaceGroup()->hasCapacity()
-                || output->workspaceGroup()->reclaimEmptyAnonymousForCapacity())) {
+        if (canReceive(output.get())) {
           return output.get();
         }
       }
@@ -520,11 +520,8 @@ namespace umbriel {
       bool reachedHome = false;
       if (ws->displacedFrom()) {
         for (const auto& output : m_outputs) {
-          if (output->wlr()->enabled
-              && output->workspaceGroup() != nullptr
-              && outputNameMatch(output->identity(), ws->displacedFrom()->connector) != OutputNameMatch::None
-              && (output->workspaceGroup()->hasCapacity()
-                  || output->workspaceGroup()->reclaimEmptyAnonymousForCapacity())) {
+          if (outputNameMatch(output->identity(), ws->displacedFrom()->connector) != OutputNameMatch::None
+              && canReceive(output.get())) {
             target = output.get();
             reachedHome = true;
             break;
@@ -532,9 +529,7 @@ namespace umbriel {
         }
       }
       if (target == nullptr && !ws->homeOutput().empty()) {
-        if (Output* home = outputFromName(ws->homeOutput()); home != nullptr
-            && home->workspaceGroup() != nullptr
-            && (home->workspaceGroup()->hasCapacity() || home->workspaceGroup()->reclaimEmptyAnonymousForCapacity())) {
+        if (Output* home = outputFromName(ws->homeOutput()); canReceive(home)) {
           target = home;
           reachedHome = true;
         }
@@ -1627,6 +1622,9 @@ namespace umbriel {
       const wlr_box box = output->layoutBox();
       head->state.x = box.x;
       head->state.y = box.y;
+      if (output.get() == &target && enabled) {
+        target.stageConfiguredHead(head->state);
+      }
     }
     return applyOutputManagerConfig(config, false);
   }
@@ -1712,6 +1710,7 @@ namespace umbriel {
         // The pending mode, scale or transform may resize the optimized blur cache.
         output->markBlurBackgroundDirty();
         wlr_scene_output_state_options options{};
+        options.defer_scratch_retirement = output->shouldDeferScratchRetirement();
         options.swapchain = wlr_output_swapchain_manager_get_swapchain(&manager, pending[i].output);
         // Test frames must carry the same supplied transform as regular frames
         // or the built state silently drops SDR gamut mapping.

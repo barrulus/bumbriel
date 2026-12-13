@@ -19,14 +19,12 @@ For the latest development version, [`umbriel-git`](https://aur.archlinux.org/pa
 yay -S umbriel-git
 ```
 
-For **Artix Linux**, you will need to edit the `PKGBUILD` to pass the `systemd-libs` flag. To do this, you'll need to add `-Dlocaled=disabled` to the meson setup arguments. If using an AUR Helper, use git commit so it builds with your change and git merges it into future upgrades.
-
 ## Fedora
 
-[Terra](https://wiki.fyralabs.com/Terra) provides nightly builds:
+[Terra](https://developer.fyralabs.com/terra/) provides `umbriel`:
 
 ```sh
-sudo dnf install umbriel-nightly
+sudo dnf install umbriel
 ```
 
 ## openSUSE

@@ -84,7 +84,7 @@ namespace umbriel {
     }
     m_opaqueBorderInset = inset;
     wlr_scene_rect_set_clipped_region(
-        m_background, frameClip(m_background->node.x, m_background->node.y, m_opaqueBorderInset)
+        m_background, frameClip(m_background->node.x, m_background->node.y, std::min(m_opaqueBorderInset, 1))
     );
     updateBlur();
   }
@@ -96,6 +96,14 @@ namespace umbriel {
     }
     m_alpha = chromeAlpha;
     m_blurAlpha = blurAlpha;
+    updateColors();
+  }
+  void SsdFrame::setButtonAlpha(float alpha) {
+    alpha = std::clamp(alpha, 0.0F, 1.0F);
+    if (m_buttonAlpha == alpha) {
+      return;
+    }
+    m_buttonAlpha = alpha;
     updateColors();
   }
   void SsdFrame::reloadConfig() { redraw(); }
@@ -331,13 +339,14 @@ namespace umbriel {
       const bool hovered = m_hovered == part;
       const bool pressed = m_pressed == part;
       premultiplied(
-          color, titleBarButtonFill(base, background, hovered, pressed, enabled), backgrounds ? m_alpha : 0.0F
+          color, titleBarButtonFill(base, background, hovered, pressed, enabled),
+          backgrounds ? m_alpha * m_buttonAlpha : 0.0F
       );
       wlr_scene_rect_set_color(rect, color);
       const auto& glyphColor = enabled && (hovered || pressed) ? hoverGlyph : idleGlyph;
       const bool glyphVisible = style.buttonGlyph == TitleBarButtonGlyph::Always
           || (style.buttonGlyph == TitleBarButtonGlyph::Hover && (hovered || pressed));
-      updateButtonIcon(which, glyphColor, m_alpha * (enabled ? 1.0F : 0.35F), glyphVisible);
+      updateButtonIcon(which, glyphColor, m_alpha * m_buttonAlpha * (enabled ? 1.0F : 0.35F), glyphVisible);
     };
     button(
         m_close, colors.close, colors.closeGlyph, colors.closeGlyphHover, SsdFramePart::Close, true,
@@ -417,7 +426,7 @@ namespace umbriel {
       wlr_scene_node_set_enabled(&m_separator->node, separatorVisible);
     }
     wlr_scene_rect_set_clipped_region(
-        m_background, frameClip(m_background->node.x, m_background->node.y, m_opaqueBorderInset)
+        m_background, frameClip(m_background->node.x, m_background->node.y, std::min(m_opaqueBorderInset, 1))
     );
     const auto& style = m_style;
     const int radius = nestedRadius(g.cornerRadius, g.borderInset);

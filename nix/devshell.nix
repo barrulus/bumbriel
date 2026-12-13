@@ -13,9 +13,9 @@ pkgs.mkShell {
   ];
 
   nativeBuildInputs = with pkgs; [
-    just
-    # Completion regressions need Bash built with readline and programmable completion.
+    # The completion test drives `complete` and `compgen`, which stdenv's bash leaves out.
     bashInteractive
+    just
     lefthook
     actionlint
     shellcheck
@@ -40,7 +40,9 @@ pkgs.mkShell {
     nodejs
     imagemagick
     procps
+    util-linux # setsid for the harness; flock for the isolated glass-session launcher.
     xwayland
+    wl-clipboard
   ];
 
   # CI must find the locked Mesa driver on non-NixOS runners as well. The CI

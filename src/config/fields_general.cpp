@@ -242,6 +242,7 @@ namespace umbriel {
       static const registry::Fields<S> spread{
           boolean("all_workspaces", &S::allWorkspaces),
           boolean("all_outputs", &S::allOutputs),
+          boolean("workspace_strip", &S::workspaceStrip),
       };
       static const registry::Fields<O> fields{
           registry::table("spread", &O::spread, spread),
