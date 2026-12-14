@@ -90,3 +90,26 @@ sed -i '/name = "private"/{n;s/block_capture = true/block_capture = false/;}' "$
 "$UMBRIEL" msg config-reload > /dev/null
 assert_visible
 echo 'workspace rules follow movement, reordering, output transfers, mapping, reload, and direct sharing'
+
+# Modal attachments own no workspace pointer; a child-specific rule must use the parent's effective workspace.
+cat >> "$UMBRIEL_CONFIG" <<'CONFIG'
+[[window_rule]]
+match.title = "^transient-child$"
+match.workspace = "private"
+block_capture = true
+CONFIG
+"$UMBRIEL" msg config-reload > /dev/null
+TRANSIENT_MODAL=1 TRANSIENT_SUITE=mapped-together "$UMBRIEL_UNMAP_CLIENT" transient-child 400 300 > "$UMBRIEL_RUNTIME_DIR/dialog.log" 2>&1 &
+await_window transient-child
+parent=$(window_by_title transient-parent | jq -r .id)
+child=$(window_by_title transient-child | jq -r .id)
+"$UMBRIEL_CAPTURE_CLIENT" --window "$child" > "$UMBRIEL_RUNTIME_DIR/dialog-denied.log" 2>&1 &
+await_lines "$UMBRIEL_RUNTIME_DIR/dialog-denied.log" 'session-stopped ' 1
+if rg '^frame |protocol error' "$UMBRIEL_RUNTIME_DIR/dialog-denied.log"; then exit 1; fi
+"$UMBRIEL" msg window-focus "$parent" > /dev/null
+"$UMBRIEL" msg window-move-to-workspace public > /dev/null
+"$UMBRIEL_CAPTURE_CLIENT" --window "$child" > "$UMBRIEL_RUNTIME_DIR/dialog-share.log" 2>&1 &
+await_lines "$UMBRIEL_RUNTIME_DIR/dialog-share.log" 'frame ' 1
+"$UMBRIEL" msg window-move-to-workspace private > /dev/null
+await_lines "$UMBRIEL_RUNTIME_DIR/dialog-share.log" 'session-stopped ' 1
+echo 'attached dialog rules follow initial attachment and parent moves, including capture revocation'
