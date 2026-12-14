@@ -219,6 +219,9 @@ namespace umbriel {
         m_overview->forceClose();
       }
       applyConfig(result.effects);
+      if (result.effects.viewChrome) {
+        m_overview->refreshColors();
+      }
       if (result.change.general) {
         fx_renderer_set_nvidia_sync_workaround(m_renderer, config().general.nvidiaSyncWorkaround);
         if (m_xwayland != nullptr) {
