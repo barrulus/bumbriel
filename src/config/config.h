@@ -1267,6 +1267,13 @@ namespace umbriel {
       bool closeButtons = true;
       // Favorite badge keys in preference order, one ASCII character each.
       std::string shortcutKeys = "1234567890";
+      struct Carousel {
+        bool enabled = false;
+        double scale = 0.65;
+        double maxElevation = 35;
+        bool backdrop = true;
+        bool operator==(const Carousel&) const = default;
+      } carousel;
       struct Spread {
         bool allWorkspaces = true;
         bool allOutputs = true;

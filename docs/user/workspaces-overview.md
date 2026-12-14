@@ -65,6 +65,30 @@ Shortcut badges provide direct, unmodified key sequences for visible window card
 
 Set `shortcuts = false` to disable badges. A normal keybind takes precedence over a badge. `shortcut_keys` must contain at least two unique printable ASCII characters.
 
+### 3D carousel
+
+Use the carousel to browse live workspace faces around a 3D ring:
+
+```toml
+[overview.carousel]
+enabled = true
+scale = 0.65
+max_elevation = 35
+backdrop = true
+```
+
+Open it with the normal workspace overview action (`Mod+O` by default). The spread overview remains available separately. Set `enabled = false` to return to the flat workspace overview.
+
+- Scroll or press an unmodified arrow key to rotate between workspaces. Navigation wraps at either end, independently of `cyclic_workspaces`. Two-finger scrolling and three-finger swipes rotate continuously along either axis.
+- Move the pointer above or below the output's centre to tilt the camera. `max_elevation` sets the maximum angle in degrees (0–60); zero disables tilt.
+- Hold Ctrl and scroll vertically to zoom between 0.25× and 3× the resting size. Zoom resets on each entry. `scale` sets the resting face size (0.1–0.9).
+- Click a window to enter its workspace and focus it. Click face background to restore that workspace's remembered focus. Clicking outside the faces leaves the carousel open. Enter accepts the current workspace; Escape closes it.
+- Middle-click a window, or use its close button, to close it. Shortcut badges and configured window actions remain available.
+
+Each output has its own carousel and camera. `backdrop = true` draws a static starfield behind the faces; disabling it uses the normal overview background. Wallpaper, window content, and decorations remain live. The selected workspace returns to full size as the overview closes.
+
+The carousel is a workspace selector. Use the flat overview to drag windows between workspaces or pan an overflowing layout strip.
+
 ### Move windows
 
 Drag a window onto another workspace preview to move it. In a dynamic workspace list, dropping into a gap creates a workspace at that position. Static workspace inventories accept drops only onto existing previews.

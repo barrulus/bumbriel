@@ -237,6 +237,7 @@ namespace umbriel {
         || before.animation.dimUnfocused != after.animation.dimUnfocused
         || before.animation.windowsOpacity != after.animation.windowsOpacity;
     const bool effectsChanged = before.effects != after.effects
+        || before.overview.carousel.enabled != after.overview.carousel.enabled
         || configuredEffectActionRoots(before) != configuredEffectActionRoots(after)
         || (outputNamesChanged && (selectsScreenEffect(before) || selectsScreenEffect(after)))
         || outputProjectionChanged(before, after, sameOutputScreenEffect)

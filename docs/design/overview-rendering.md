@@ -16,6 +16,16 @@ Transparent windows keep their window-rule blur throughout the zoom transition.
 
 Top- and overlay-layer panels and their popups remain interactive in overview. After the last pointer button is released, pointer focus follows the surface under the cursor using the same panel passthrough policy as pointer motion. Releasing over a panel retains its pointer position through the pointer frame, so menus opened from that release stay anchored to the click. Releasing over the inert desktop clears client focus, and a dragged overview card continues to own the pointer.
 
+## Carousel projection
+
+`overview.carousel.enabled` selects a separate projection of the workspace mirror trees. Each output owns one face tree per workspace, containing that workspace's wallpaper and cards in native output coordinates. The existing animation compositor captures each visible face and applies an inverse homography in `FX_SLOT_OVERVIEW`. Faces isolate their blur backdrops from one another, clip to their output, and compose from far to near. Back-facing faces are disabled.
+
+`overview/carousel_geometry.h` computes the inverse homography once per layout. Rendering and pointer picking consume the same matrix and face order, including camera tilt and zoom. The capture domain accounts for window decorations or scrolling windows extending beyond the output. Source sampling stays within the workspace viewport. Two workspaces use separate orbiting planes; one workspace retains a single zoomable, tiltable face.
+
+The carousel shares overview input ownership, live surface mirrors, workspace inventory updates, configuration teardown, and renderer recovery. It uses the existing row animation with periodic targets, and touchpad release projects onto an unrestricted integer row before wrapping to a workspace index. Closing waits for the selected face to settle before restoring native trees. Window unmaps remove the mirrored card immediately, as in the spread. Card relocation and layout panning remain operations of the flat overview.
+
+The backdrop is a static built-in animation shader. Resting carousel shaders have no time input and request no continuous redraws. Programs belong to the effect registry and are rebuilt after renderer replacement. A projection shader that cannot compile leaves the flat overview available.
+
 ## Touchpad navigation
 
 Two-finger scrolling and three-finger swipes reach the same `OverviewNavigation` state: deltas in content direction, one locked axis after 16 units of travel, and a release that projects the travel under the deceleration in `SwipeTracker` and rounds it onto the nearest row. Neither stream commits a workspace before its release. The physics they share with the workspace switch and the overview open and close is in [Touchpad gestures](touchpad-gestures.md).
