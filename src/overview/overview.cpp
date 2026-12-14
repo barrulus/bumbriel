@@ -1483,6 +1483,20 @@ namespace umbriel {
     );
   }
 
+  void Overview::refreshColors() {
+    if (!m_active) {
+      return;
+    }
+    const SceneUpdateBatch batch(m_server->scene());
+    for (const auto& state : m_outputs) {
+      for (const auto& card : state->cards) {
+        // Preserve shortcut assignment and the partially entered sequence.
+        renderCardShortcut(*card);
+      }
+    }
+    applyProgress();
+  }
+
   void Overview::refreshEffectBindings() {
     if (m_active) {
       if (m_carousel) {

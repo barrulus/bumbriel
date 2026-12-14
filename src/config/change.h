@@ -83,6 +83,7 @@ namespace umbriel {
     bool layerEffects = false;
     bool animation = false;
     bool input = false;
+    // Changes requiring overview teardown. Palette changes refresh live through viewChrome.
     bool overviewPresentation = false;
     bool internalUi = false;
     bool effects = false;
@@ -107,7 +108,7 @@ namespace umbriel {
     }
 
     bool invalidatesOverview() const {
-      return outputState || workspaceInventory || workspaceLayout || viewChrome || overviewPresentation;
+      return outputState || workspaceInventory || workspaceLayout || overviewPresentation;
     }
 
     std::string summary() const;
