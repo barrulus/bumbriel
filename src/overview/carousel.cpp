@@ -30,7 +30,13 @@ namespace umbriel {
         wlr_scene_node_destroy(&tree->node);
         return;
       }
-      state.carouselRows.push_back({.tree = tree, .content = content, .face = {}});
+      const std::array<float, 4> transparent{};
+      auto* bounds = wlr_scene_rect_create(tree, 1, 1, transparent.data());
+      if (bounds == nullptr) {
+        wlr_scene_node_destroy(&tree->node);
+        return;
+      }
+      state.carouselRows.push_back({.tree = tree, .content = content, .projectionBounds = bounds, .face = {}});
     }
     // Reconcile parents before deleting surplus faces: surviving windows can
     // acquire a smaller row index when an empty dynamic workspace disappears.
@@ -123,8 +129,12 @@ namespace umbriel {
       };
       row.face = carouselFace(
           i, count, state.rowScroll.current(), m_progress, settings.scale, state.carouselZoom, state.carouselElevation,
-          viewport, sceneSize
+          viewport, sceneSize, state.carouselPan
       );
+      // The shader's destination must cover the output, not just the packed
+      // source strip. Otherwise zoom and tilt are clipped to that strip's bounds.
+      wlr_scene_node_set_position(&row.projectionBounds->node, output.x, output.y);
+      wlr_scene_rect_set_size(row.projectionBounds, output.width, output.height);
       // The effects compositor captures inside the output. Pack all source content
       // into that capture first; the projection then places its full workspace face.
       const double captureScale = std::min(1.0 / viewport[2], 1.0 / viewport[3]);
@@ -249,7 +259,7 @@ namespace umbriel {
     if (pressed) {
       cancelNavigation();
     }
-    if (button != BTN_LEFT && button != BTN_MIDDLE) {
+    if (button != BTN_LEFT && button != BTN_MIDDLE && button != BTN_RIGHT) {
       return true;
     }
     if (pressed) {
@@ -257,6 +267,18 @@ namespace umbriel {
         return true;
       }
       m_carouselPressButton = button;
+      m_pressX = lx;
+      m_pressY = ly;
+      for (const auto& state : m_outputs) {
+        PreviewMetrics metrics{};
+        if (previewMetrics(*state, *m_server, 1.0, metrics) && wlr_box_contains_point(&metrics.outputBox, lx, ly)) {
+          m_carouselDragOutput = state->output;
+          m_carouselDragRow = state->rowScroll.current();
+          m_carouselDragElevation = state->carouselElevation;
+          m_carouselDragPan = state->carouselPan;
+          break;
+        }
+      }
       m_pressCard = cardAt(lx, ly);
       if (const auto* close = closeButtonAt(lx, ly)) {
         m_closePressView = close->view;
@@ -267,10 +289,28 @@ namespace umbriel {
     if (button != m_carouselPressButton) {
       return true;
     }
-    m_carouselPressButton = 0;
+    if (m_carouselDragging) {
+      // Select the nearest workspace without snapping the camera away from the
+      // angle the user left it at. Enter/closing still settles onto that face.
+      if (button == BTN_LEFT) {
+        if (auto* state = stateFor(m_carouselDragOutput)) {
+          const double row = state->rowScroll.current();
+          auto* group = state->output->workspaceGroup();
+          group->select(group->workspaceAt(static_cast<size_t>(carouselIndex(row, group->workspaceCount()))));
+          state->rowScroll.snap(row);
+        }
+      }
+      clearCarouselPress();
+      applyProgress();
+      return true;
+    }
     Card* card = std::exchange(m_pressCard, nullptr);
     Workspace* workspace = std::exchange(m_pressWorkspace, nullptr);
     View* close = std::exchange(m_closePressView, nullptr);
+    clearCarouselPress();
+    if (button == BTN_RIGHT) {
+      return true;
+    }
     if (close != nullptr) {
       const auto* target = closeButtonAt(lx, ly);
       if (target != nullptr && target->view == close) {
@@ -297,5 +337,36 @@ namespace umbriel {
       closeToWorkspace(workspace, workspace->focusedView());
     }
     return true;
+  }
+
+  void Overview::handleCarouselMotion(double lx, double ly) {
+    if (m_carouselPressButton != BTN_LEFT && m_carouselPressButton != BTN_RIGHT) {
+      return;
+    }
+    auto* state = stateFor(m_carouselDragOutput);
+    PreviewMetrics metrics{};
+    if (state == nullptr || !previewMetrics(*state, *m_server, 1.0, metrics)) {
+      return;
+    }
+    const double dx = lx - m_pressX, dy = ly - m_pressY;
+    if (!m_carouselDragging) {
+      if (dx * dx + dy * dy < kDragThreshold * kDragThreshold) {
+        return;
+      }
+      m_carouselDragging = true;
+      m_pressCard = nullptr;
+      m_pressWorkspace = nullptr;
+      m_closePressView = nullptr;
+    }
+    const auto& box = metrics.outputBox;
+    if (m_carouselPressButton == BTN_RIGHT) {
+      state->carouselPan = {m_carouselDragPan[0] + dx / box.width, m_carouselDragPan[1] + dy / box.height};
+    } else {
+      const auto count = state->workspaceBackgrounds.size();
+      state->rowScroll.snap(m_carouselDragRow - dx / box.width * static_cast<double>(count) / 2.0);
+      const double limit = config().overview.carousel.maxElevation * std::numbers::pi / 180.0;
+      state->carouselElevation = std::clamp(m_carouselDragElevation - dy / box.height * 2 * limit, -limit, limit);
+    }
+    applyProgress();
   }
 } // namespace umbriel

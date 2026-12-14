@@ -55,6 +55,15 @@ for color in "$red" "$green" "$blue" "$yellow"; do
   (( $(count wide "$color") > 500 )) || { echo "carousel cropped a scrolling column: $color"; exit 1; }
 done
 red_before=$(count wide "$red")
+read -r _ _ _ height < <("$UMBRIEL_PIXEL_PROBE" "$UMBRIEL_RUNTIME_DIR/wide.png" bbox "$green")
+pointer mod ctrl notch -1 notch -1 notch -1 notch -1 notch -1 notch -1 mod none
+shot zoomed
+read -r _ _ _ zoomed_height < <("$UMBRIEL_PIXEL_PROBE" "$UMBRIEL_RUNTIME_DIR/zoomed.png" bbox "$green")
+(( zoomed_height > height * 19 / 10 )) || { echo "zoom clipped the face vertically: $height -> $zoomed_height"; exit 1; }
+# Re-entry restores exactly the resting camera.
+"$UMBRIEL" msg overview-close >/dev/null
+"$UMBRIEL" msg overview-open >/dev/null
+shot wide
 read -r x y w h < <("$UMBRIEL_PIXEL_PROBE" "$UMBRIEL_RUNTIME_DIR/wide.png" bbox "$blue")
 pointer move "$((x + w / 2))" "$((y + h / 2))" click 272
 "$UMBRIEL" settle
@@ -75,7 +84,7 @@ pointer move 640 360
 "$UMBRIEL" msg overview-open >/dev/null
 shot level
 (( $(count level "$magenta") == 0 )) || { echo 'rear face drew through the opaque front'; exit 1; }
-pointer move 640 0
+pointer move 640 360 press 272 move 640 0 release 272
 shot elevated
 (( $(count elevated "$magenta") > 50 )) || { echo 'exposed reverse side of the rear face was culled'; exit 1; }
 
@@ -88,3 +97,8 @@ shot tall
 for color in "$red" "$green" "$yellow"; do
   (( $(count tall "$color") > 500 )) || { echo "carousel cropped a vertical column: $color"; exit 1; }
 done
+read -r _ _ width _ < <("$UMBRIEL_PIXEL_PROBE" "$UMBRIEL_RUNTIME_DIR/tall.png" bbox "$green")
+pointer mod ctrl notch -1 notch -1 notch -1 notch -1 notch -1 notch -1 mod none
+shot tall-zoomed
+read -r _ _ zoomed_width _ < <("$UMBRIEL_PIXEL_PROBE" "$UMBRIEL_RUNTIME_DIR/tall-zoomed.png" bbox "$green")
+(( zoomed_width > width * 19 / 10 )) || { echo "zoom clipped the tall face horizontally: $width -> $zoomed_width"; exit 1; }

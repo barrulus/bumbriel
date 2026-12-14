@@ -80,8 +80,9 @@ backdrop = true
 Open it with the normal workspace overview action (`Mod+O` by default). The spread overview remains available separately. Set `enabled = false` to return to the flat workspace overview.
 
 - Scroll or press an unmodified arrow key to rotate between workspaces. Navigation wraps at either end, independently of `cyclic_workspaces`. Two-finger scrolling and three-finger swipes rotate continuously along either axis.
-- Move the pointer above or below the output's centre to tilt the camera. `max_elevation` sets the maximum angle in degrees (0–60); zero disables tilt.
-- Hold Ctrl and scroll vertically to zoom between 0.25× and 3× the resting size. Zoom resets on each entry. `scale` sets the resting face size (0.1–0.9).
+- Left-drag to rotate horizontally and tilt vertically. The camera stays at the angle you release it, and moving the pointer without dragging leaves it still. `max_elevation` sets the maximum tilt in degrees (0–60); zero disables tilt.
+- Right-drag to pan the camera. Drags can start on a window or the backdrop; releasing a drag does not activate a window.
+- Hold Ctrl and scroll vertically to zoom between 0.25× and 3× the resting size. Zoom, tilt, and pan reset on each entry. `scale` sets the resting face size (0.1–0.9).
 - Click a window to enter its workspace and focus it. Click face background to restore that workspace's remembered focus. Clicking outside the faces leaves the carousel open. Enter accepts the current workspace; Escape closes it.
 - Middle-click a window, or use its close button, to close it. Shortcut badges and configured window actions remain available.
 

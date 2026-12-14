@@ -1029,6 +1029,11 @@ namespace umbriel {
       return;
     }
     processButton(&event->pointer->base, event->time_msec, event->button, event->state);
+    if (event->state == WL_POINTER_BUTTON_STATE_PRESSED) {
+      if (auto* overview = m_server->overview()) {
+        overview->watchCarouselPointer(event->pointer, event->button);
+      }
+    }
   }
 
   bool Cursor::canCaptureInput() const {

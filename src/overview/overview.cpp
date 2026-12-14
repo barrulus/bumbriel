@@ -58,8 +58,6 @@ namespace umbriel {
 
     // Overview progress over which the desktop's shadows and pinned windows fade, starting from the desktop.
     constexpr double kDesktopChromeFade = 0.1;
-    // Pointer travel that promotes a press on a card into a relocate drag.
-    constexpr double kDragThreshold = 10.0;
     // How much of the focused border color mixes into the unfocused one for a landing target that is not the live one.
     constexpr float kLandingTargetBlend = 0.4F;
     // Inset of a shortcut badge, close button, or title pill from the card edge it hugs.
@@ -2295,16 +2293,6 @@ namespace umbriel {
       state->tileShadows = wlr_scene_tree_create(state->tree);
       state->activeWorkspaceIndex = group->active() != nullptr ? group->active()->index() : 0;
       state->rowScroll.snap(static_cast<double>(state->activeWorkspaceIndex));
-      if (m_carousel) {
-        PreviewMetrics metrics{};
-        const auto* pointer = m_server->cursor()->wlr();
-        if (previewMetrics(*state, *m_server, 1.0, metrics) && boxContains(metrics.outputBox, pointer->x, pointer->y)) {
-          state->carouselElevation = (1.0 - 2.0 * (pointer->y - metrics.outputBox.y) / metrics.outputBox.height)
-              * config().overview.carousel.maxElevation
-              * std::numbers::pi
-              / 180.0;
-        }
-      }
       OutputState* raw = state.get();
       m_outputs.push_back(std::move(state));
       populateCards(*raw);
@@ -2520,7 +2508,7 @@ namespace umbriel {
     }
     hideDropHint();
     m_pressCard = nullptr;
-    m_carouselPressButton = 0;
+    clearCarouselPress();
     m_pressWorkspace = nullptr;
     m_pressTab = nullptr;
     m_stripPressWorkspace = nullptr;
@@ -2746,7 +2734,7 @@ namespace umbriel {
     }
     m_spread = false;
     m_carousel = false;
-    m_carouselPressButton = 0;
+    clearCarouselPress();
     m_spreadOutput = nullptr;
     m_spreadSelected = nullptr;
     m_spreadOrder.clear();
@@ -3146,6 +3134,9 @@ namespace umbriel {
       return;
     }
     m_spreadLayoutDirty = true;
+    if (m_carouselDragOutput == group->output()) {
+      clearCarouselPress();
+    }
     if (m_navigationOutput == group->output()) {
       cancelNavigation();
     }
@@ -3540,6 +3531,37 @@ namespace umbriel {
 
   // -: input
 
+  void Overview::watchCarouselPointer(wlr_pointer* pointer, uint32_t button) {
+    if (!m_carousel || m_carouselPressButton != button || m_carouselPointer != nullptr) {
+      return;
+    }
+    m_carouselPointer = pointer;
+    m_carouselDeviceDestroy.notify = onCarouselDeviceDestroyed;
+    wl_signal_add(&pointer->base.events.destroy, &m_carouselDeviceDestroy);
+  }
+
+  void Overview::onCarouselDeviceDestroyed(wl_listener* listener, void* /*data*/) {
+    Overview* self;
+    self = wl_container_of(listener, self, m_carouselDeviceDestroy);
+    self->clearCarouselPress();
+  }
+
+  void Overview::clearCarouselPress() {
+    if (m_carouselPointer != nullptr) {
+      wl_list_remove(&m_carouselDeviceDestroy.link);
+      m_carouselPointer = nullptr;
+    }
+    if (m_carouselDragging) {
+      m_server->cursor()->overrideCursor(nullptr);
+    }
+    m_carouselPressButton = 0;
+    m_carouselDragOutput = nullptr;
+    m_carouselDragging = false;
+    m_pressCard = nullptr;
+    m_pressWorkspace = nullptr;
+    m_closePressView = nullptr;
+  }
+
   bool Overview::handleButton(uint32_t button, bool pressed, double lx, double ly, uint32_t timeMsec) {
     if (m_carousel) {
       return handleCarouselButton(button, pressed, lx, ly);
@@ -3643,27 +3665,22 @@ namespace umbriel {
     }
     if (m_carousel) {
       if (positionChanged) {
-        if (Output* output = m_server->outputFromWlr(wlr_output_layout_output_at(m_server->outputLayout(), lx, ly));
-            output != m_pointerOutput) {
-          m_pointerOutput = output;
-          activateLiveTarget();
-        }
-        for (const auto& state : m_outputs) {
-          PreviewMetrics metrics{};
-          if (!previewMetrics(*state, *m_server, 1.0, metrics)) {
-            continue;
-          }
-          const auto& box = metrics.outputBox;
-          if (boxContains(box, lx, ly)) {
-            state->carouselElevation = (1.0 - 2.0 * (ly - box.y) / box.height)
-                * config().overview.carousel.maxElevation
-                * std::numbers::pi
-                / 180.0;
+        if (m_carouselPressButton == 0) {
+          if (Output* output = m_server->outputFromWlr(wlr_output_layout_output_at(m_server->outputLayout(), lx, ly));
+              output != m_pointerOutput) {
+            m_pointerOutput = output;
+            activateLiveTarget();
           }
         }
-        applyProgress();
+        const bool wasDragging = m_carouselDragging;
+        handleCarouselMotion(lx, ly);
+        if (!wasDragging && m_carouselDragging) {
+          m_server->cursor()->overrideCursor("grabbing");
+        }
       }
-      updateCloseHover(lx, ly);
+      if (!m_carouselDragging) {
+        updateCloseHover(lx, ly);
+      }
       return;
     }
     updateCloseHover(lx, ly);

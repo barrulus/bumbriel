@@ -124,6 +124,8 @@ namespace umbriel {
 
     // Input entry points; called from Cursor/Keyboard while active.
     bool handleButton(uint32_t button, bool pressed, double lx, double ly, uint32_t timeMsec);
+    // Called after a physical/virtual pointer press, if the overview claimed it.
+    void watchCarouselPointer(wlr_pointer* pointer, uint32_t button);
     void handleMotion(double lx, double ly, uint32_t timeMsec, bool positionChanged);
     bool handleAxisNotch(bool vertical, double direction, double lx, double ly);
     // Swipe and finger-scroll input both arrive as content-direction deltas and share one navigation lifetime; the
@@ -150,7 +152,9 @@ namespace umbriel {
     // The scale previews rest at once open. Gesture travel maps onto the settled layout, so it must not depend on
     // how far the zoom has come.
     static double settledZoom();
-    bool dragging() const { return m_dragCard != nullptr || m_middlePressed || m_spreadDragCard != nullptr; }
+    bool dragging() const {
+      return m_dragCard != nullptr || m_middlePressed || m_spreadDragCard != nullptr || m_carouselPressButton != 0;
+    }
     bool cardDragging() const { return m_dragCard != nullptr; }
     // A middle-press pointer-scroll pan owns the motion while it runs (handleMotion routes it ahead of the card
     // drag), so the held card's drop row must not drive edge-scroll pairing in that window.
@@ -172,7 +176,9 @@ namespace umbriel {
     bool advanceFilmstripEdgeScroll(Output& output, double speedPxPerSec, uint32_t elapsedMsec);
 
   private:
+    static constexpr double kDragThreshold = 10.0;
     static void onNavigationDeviceDestroyed(wl_listener* listener, void* data);
+    static void onCarouselDeviceDestroyed(wl_listener* listener, void* data);
     Workspace* navigationWorkspace() const;
     // Pointer-identity membership test that never dereferences `workspace`: dynamic-workspace reconciliation can
     // prune a row while the drop state still holds it (navigationWorkspace()'s pattern).
@@ -355,6 +361,7 @@ namespace umbriel {
     struct CarouselRow {
       wlr_scene_tree* tree = nullptr;
       wlr_scene_tree* content = nullptr;
+      wlr_scene_rect* projectionBounds = nullptr;
       wlr_box sourceBox{};
       CarouselFace face;
     };
@@ -375,6 +382,7 @@ namespace umbriel {
       std::vector<size_t> carouselOrder;
       double carouselZoom = 1;
       double carouselElevation = 0;
+      std::array<double, 2> carouselPan{};
       size_t activeWorkspaceIndex = 0;
       // Close snapshots fading in `tree`, moved out before the tree goes so the server can reap them.
       std::vector<CloseSnapshotId> closeSnapshots;
@@ -482,6 +490,8 @@ namespace umbriel {
     void layoutCarousel(OutputState& state, const PreviewMetrics& metrics);
     Workspace* carouselPoint(double& lx, double& ly, OutputState** owner = nullptr);
     bool handleCarouselButton(uint32_t button, bool pressed, double lx, double ly);
+    void handleCarouselMotion(double lx, double ly);
+    void clearCarouselPress();
     void layoutCard(Card& card, const PreviewMetrics& metrics, double workspaceScroll, const View* liveTarget);
     // The output a card is drawn on: the invoking output for a gathered spread, otherwise its owner.
     Output* cardOutput(const Card& card) const;
@@ -601,6 +611,13 @@ namespace umbriel {
 
     bool m_carousel = false;
     uint32_t m_carouselPressButton = 0;
+    Output* m_carouselDragOutput = nullptr;
+    bool m_carouselDragging = false;
+    wlr_pointer* m_carouselPointer = nullptr;
+    wl_listener m_carouselDeviceDestroy{};
+    double m_carouselDragRow = 0;
+    double m_carouselDragElevation = 0;
+    std::array<double, 2> m_carouselDragPan{};
     bool m_spread = false;
     bool m_spreadLayoutDirty = true;
     bool m_spreadClosePressed = false;
