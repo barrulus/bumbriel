@@ -607,3 +607,15 @@ action = "overview-open"
 # [[layer_rule]]
 # match.namespace = "^noctalia-notification$"
 # block_capture = true
+
+# ==============================================================================
+# Workspace carousel
+# Opt into the 3D workspace overview: scroll to rotate, move the pointer to tilt,
+# Ctrl-scroll to zoom, and click a window to focus it. Mod+O opens the overview.
+# Use the flat overview for dragging windows between workspaces.
+#
+# [overview.carousel]
+# enabled = true
+# scale = 0.65
+# max_elevation = 35
+# backdrop = true

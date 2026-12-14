@@ -1295,4 +1295,14 @@ UMBRIEL_TEST(titleBarGeometryReloadRearrangesWorkspaces) {
   CHECK(ConfigEffects::between(before, after).viewChrome);
 }
 
+UMBRIEL_TEST(enablingCarouselPreparesItsProgramsAndClosesTheOldOverview) {
+  const Config before;
+  Config after = before;
+  after.overview.carousel.enabled = true;
+  const auto effects = ConfigEffects::between(before, after);
+  CHECK(effects.effects);
+  CHECK(effects.overviewPresentation);
+  CHECK(effects.invalidatesOverview());
+}
+
 int main() { return RUN_TESTS(); }

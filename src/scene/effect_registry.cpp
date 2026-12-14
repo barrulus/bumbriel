@@ -4,6 +4,7 @@
 #include "config/config.h"
 #include "core/log.h"
 #include "output/output.h"
+#include "scene/carousel_shaders.h"
 #include "server/server.h"
 #include "wlr.h"
 
@@ -151,6 +152,9 @@ vec4 animation(vec2 uv) {
     m_builtinFade.reset();
     m_curvature.reset();
     m_curvatureCompiled = false;
+    m_carousel.reset();
+    m_carouselBackdrop.reset();
+    m_carouselCompiled = false;
     m_resizeCrossfade.reset();
     dropDeformation();
     m_persistentReferenced = false;
@@ -296,11 +300,28 @@ vec4 animation(vec2 uv) {
       m_builtinFade.reset();
       m_curvature.reset();
       m_curvatureCompiled = false;
+      m_carousel.reset();
+      m_carouselBackdrop.reset();
+      m_carouselCompiled = false;
       m_resizeCrossfade.reset();
       dropDeformation();
       m_renderer = renderer;
     }
     const Config& settings = config();
+    if (settings.overview.carousel.enabled && !m_carouselCompiled) {
+      m_carouselCompiled = true;
+      m_carousel = {
+          fx_effect_shader_create(m_renderer, FX_EFFECT_ANIMATION, kCarouselProjection, "overview.carousel"),
+          fx_effect_shader_unref
+      };
+      m_carouselBackdrop = {
+          fx_effect_shader_create(m_renderer, FX_EFFECT_ANIMATION, kCarouselBackdrop, "overview.carousel.backdrop"),
+          fx_effect_shader_unref
+      };
+      if (!m_carousel) {
+        kLog.error("carousel projection failed to compile; using the flat overview");
+      }
+    }
     if (!m_curvatureCompiled) {
       m_curvatureCompiled = true;
       m_curvature = {

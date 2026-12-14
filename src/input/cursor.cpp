@@ -1090,14 +1090,18 @@ namespace umbriel {
     }
 
     const bool shiftWheel = effective == WLR_MODIFIER_SHIFT && event->source != WL_POINTER_AXIS_SOURCE_FINGER;
-    const bool boundShiftWheel = shiftWheel && std::ranges::any_of(config().keybinds, [&](const Keybind& bind) {
-                                   return bind.submap == m_server->activeSubmap()
-                                       && bind.wheel == eventDir
-                                       && effective == (bind.modifiers | (bind.useMod ? m_server->modKey() : 0));
-                                 });
+    const bool boundOverviewWheel = (shiftWheel || effective == WLR_MODIFIER_CTRL)
+        && std::ranges::any_of(config().keybinds, [&](const Keybind& bind) {
+                                      return bind.submap == m_server->activeSubmap()
+                                          && bind.wheel == eventDir
+                                          && effective == (bind.modifiers | (bind.useMod ? m_server->modKey() : 0));
+                                    });
     // Shift maps vertical wheel travel onto the horizontal axis. Explicit bindings and panels keep their input.
-    if (Overview* overview = m_server->overview();
-        overview != nullptr && overview->active() && (effective == 0 || (shiftWheel && !boundShiftWheel))) {
+    if (Overview* overview = m_server->overview(); overview != nullptr
+        && overview->active()
+        && (effective == 0
+            || (overview->carousel() && effective == WLR_MODIFIER_CTRL && !boundOverviewWheel)
+            || (shiftWheel && !boundOverviewWheel))) {
       double sx = 0;
       double sy = 0;
       wlr_surface* surface = nullptr;
@@ -1105,6 +1109,16 @@ namespace umbriel {
       m_server->viewAt(m_cursor->x, m_cursor->y, &surface, &sx, &sy, &layer);
       if (!overviewPassthroughLayer(layer)) {
         if (!overview->interactive()) {
+          return;
+        }
+        if (overview->carousel() && effective == WLR_MODIFIER_CTRL && !boundOverviewWheel) {
+          resetWheelAccumulation();
+          if (isVertical) {
+            overview->zoomCarousel(
+                event->delta_discrete != 0 ? static_cast<double>(event->delta_discrete) / 120.0 : event->delta / 15.0,
+                m_cursor->x, m_cursor->y
+            );
+          }
           return;
         }
         if (event->source == WL_POINTER_AXIS_SOURCE_FINGER) {

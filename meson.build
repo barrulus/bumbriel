@@ -998,6 +998,7 @@ core_sources = files(
   'src/overview/mirrors.cpp',
   'src/overview/surface_mirror.cpp',
   'src/overview/spread.cpp',
+  'src/overview/carousel.cpp',
   'src/workspace/workspace.cpp',
   'src/workspace/workspace_group.cpp',
   'src/workspace/tab_presenter.cpp',

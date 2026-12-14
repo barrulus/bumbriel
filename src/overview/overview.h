@@ -2,6 +2,7 @@
 
 #include "config/config.h"
 #include "core/animation.h"
+#include "overview/carousel_geometry.h"
 #include "overview/navigation.h"
 #include "overview/preview_geometry.h"
 #include "overview/spread_geometry.h"
@@ -62,6 +63,9 @@ namespace umbriel {
     // as `open`, so clients drop overview-scoped surfaces while the windows are still hidden.
     bool interactive() const { return m_active && !m_closing; }
     bool spread() const { return m_spread; }
+    bool carousel() const { return m_carousel; }
+    // Vertical scroll in wheel-notch units; positive zooms out on the output under the pointer.
+    void zoomCarousel(double delta, double lx, double ly);
     // True while a card mirrors `view`, so its client must keep drawing although its real frame is hidden.
     bool presentsLive(const View* view) const;
 
@@ -347,6 +351,10 @@ namespace umbriel {
       double labelScale = 0;
     };
 
+    struct CarouselRow {
+      wlr_scene_tree* tree = nullptr;
+      CarouselFace face;
+    };
     struct OutputState {
       Output* output = nullptr;
       wlr_scene_tree* tree = nullptr;
@@ -360,6 +368,10 @@ namespace umbriel {
       // Filmstrip position in workspace rows: 1.5 sits halfway between rows 1 and 2. Wheel steps, keyboard moves and
       // touchpad releases all animate this one value; a gesture in flight snaps it to follow the fingers.
       AnimatedValue rowScroll;
+      std::vector<CarouselRow> carouselRows;
+      std::vector<size_t> carouselOrder;
+      double carouselZoom = 1;
+      double carouselElevation = 0;
       size_t activeWorkspaceIndex = 0;
       // Close snapshots fading in `tree`, moved out before the tree goes so the server can reap them.
       std::vector<CloseSnapshotId> closeSnapshots;
@@ -464,6 +476,9 @@ namespace umbriel {
     // Applies `alpha` to every pinned window and full opacity to every other.
     void applyPinnedOpacity(float alpha) const;
     void layoutOutput(OutputState& state);
+    void layoutCarousel(OutputState& state, const PreviewMetrics& metrics);
+    Workspace* carouselPoint(double& lx, double& ly, OutputState** owner = nullptr);
+    bool handleCarouselButton(uint32_t button, bool pressed, double lx, double ly);
     void layoutCard(Card& card, const PreviewMetrics& metrics, double workspaceScroll, const View* liveTarget);
     // The output a card is drawn on: the invoking output for a gathered spread, otherwise its owner.
     Output* cardOutput(const Card& card) const;
@@ -533,8 +548,8 @@ namespace umbriel {
     // other caller: it starts the zoom spring from the speed the fingers had instead of from rest.
     void startAnimation(double target, bool closing, double releaseVelocity = 0);
     // Move one output's filmstrip onto row `target`. `releaseVelocity` is the speed a touchpad gesture left behind,
-    // in rows per second, and is zero for every other caller.
-    void animateRow(OutputState& state, double target, double releaseVelocity = 0);
+    // in rows per second, and is zero for every other caller. `direct` preserves an already-unwrapped carousel target.
+    void animateRow(OutputState& state, double target, double releaseVelocity = 0, bool direct = false);
     void finishAnimation();
     void beginClose(View* focus, double releaseVelocity = 0, bool warpCursor = false);
     void teardown();
@@ -581,6 +596,8 @@ namespace umbriel {
     std::unique_ptr<HintRect> m_dropHint;
     std::vector<std::unique_ptr<OutputState>> m_outputs;
 
+    bool m_carousel = false;
+    uint32_t m_carouselPressButton = 0;
     bool m_spread = false;
     bool m_spreadLayoutDirty = true;
     bool m_spreadClosePressed = false;

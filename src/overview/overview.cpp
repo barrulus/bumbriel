@@ -283,7 +283,7 @@ namespace umbriel {
 
   double Overview::settledZoom() { return std::clamp(config().overview.zoom, 0.1, 0.75); }
 
-  double Overview::zoom() const { return 1.0 - m_progress * (1.0 - settledZoom()); }
+  double Overview::zoom() const { return m_carousel ? 1.0 : 1.0 - m_progress * (1.0 - settledZoom()); }
 
   float Overview::desktopChromeAlpha() const {
     return static_cast<float>(std::clamp(1.0 - m_progress / kDesktopChromeFade, 0.0, 1.0));
@@ -329,6 +329,9 @@ namespace umbriel {
       wlr_box box{};
       wlr_output_layout_get_box(m_server->outputLayout(), state->output->wlr(), &box);
       extent = std::max(extent, std::max(box.width, box.height) * static_cast<double>(state->output->wlr()->scale));
+    }
+    if (m_carousel) {
+      return std::ceil(8.0 * extent * std::abs(m_targetProgress - m_progressFrom)) + 1.0;
     }
     const double zoomSpan = std::abs(m_targetProgress - m_progressFrom) * (1.0 - settledZoom());
     // Endpoint alignment can add one physical pixel of travel. Whole pixels per
@@ -396,6 +399,12 @@ namespace umbriel {
   }
 
   void Overview::finishRowScrollSpringTail(OutputState& state, const PreviewMetrics& metrics) const {
+    if (m_carousel) {
+      static_cast<void>(state.rowScroll.finishSpringTail(
+          8.0 * std::max(metrics.outputBox.width, metrics.outputBox.height) * metrics.outputScale
+      ));
+      return;
+    }
     const PreviewProjection projection = previewProjection(metrics);
     const wlr_box& output = metrics.outputBox;
     const wlr_fbox background{
@@ -451,7 +460,8 @@ namespace umbriel {
           std::max(1.0, fractionalWorld.height * z),
       };
     } else {
-      presented = projectPreviewBox(metrics, fractionalWorld, workspaceScroll, card.workspaceIndex);
+      presented = m_carousel ? fractionalWorld
+                             : projectPreviewBox(metrics, fractionalWorld, workspaceScroll, card.workspaceIndex);
     }
     // Chrome and surfaces share the same rounded local size; the tree maps that
     // common geometry onto the pixel-aligned presentation endpoints.
@@ -939,7 +949,8 @@ namespace umbriel {
       }
       return;
     }
-    wlr_scene_tree* parent = !m_spread && card.view->shadowPooled() ? card.owner->tileShadows : card.tree;
+    wlr_scene_tree* parent =
+        !m_spread && !m_carousel && card.view->shadowPooled() ? card.owner->tileShadows : card.tree;
     if (parent == nullptr) {
       if (card.shadowTree != nullptr) {
         wlr_scene_node_set_enabled(&card.shadowTree->node, false);
@@ -1048,7 +1059,9 @@ namespace umbriel {
     wlr_scene_rect_set_size(state.backgroundTint, metrics.outputBox.width, metrics.outputBox.height);
     const std::array<float, 4> backgroundTint = tint(config().colors.overview.backgroundTint, m_progress);
     // A fully transparent tint leaves the wallpaper untouched.
-    wlr_scene_node_set_enabled(&state.backgroundTint->node, backgroundTint[3] > 0.001F);
+    const bool carouselBackdrop =
+        m_carousel && config().overview.carousel.backdrop && effectRegistry().carouselBackdropShader() != nullptr;
+    wlr_scene_node_set_enabled(&state.backgroundTint->node, carouselBackdrop || backgroundTint[3] > 0.001F);
     wlr_scene_rect_set_color(state.backgroundTint, backgroundTint.data());
 
     refreshDesktop(state);
@@ -1061,6 +1074,9 @@ namespace umbriel {
     const View* liveTarget = liveTargetView();
     for (const auto& card : state.cards) {
       layoutCard(*card, metrics, state.rowScroll.current(), liveTarget);
+    }
+    if (m_carousel) {
+      layoutCarousel(state, metrics);
     }
     if (m_spread) {
       // After the cards: each miniature derives from where layoutCard put its card's surfaces.
@@ -1079,7 +1095,8 @@ namespace umbriel {
   void Overview::layoutWorkspaceBackgrounds(OutputState& state, const PreviewMetrics& metrics) const {
     const int radius = workspaceBackgroundRadius();
     for (size_t index = 0; index < state.workspaceBackgrounds.size(); ++index) {
-      const wlr_fbox presented = previewPresentationBox(metrics, state.rowScroll.current(), index);
+      const wlr_fbox presented =
+          previewPresentationBox(metrics, m_carousel ? static_cast<double>(index) : state.rowScroll.current(), index);
       layoutBackgroundRow(
           state.workspaceBackgrounds[index], metrics, roundedPreviewBox(presented), metrics.zoom, 0, 0, radius, false,
           &presented
@@ -1369,9 +1386,12 @@ namespace umbriel {
                                    static_cast<double>(full.width), static_cast<double>(full.height)
                                }
     );
-    layoutWorkspaceBackground(
-        background.fill, local, radius, tint(config().colors.overview.workspaceBackground, m_progress)
-    );
+    auto color = tint(config().colors.overview.workspaceBackground, m_progress);
+    if (m_carousel) {
+      // Keep the far side from showing through windows without an opaque wallpaper.
+      color[3] = 1.0F;
+    }
+    layoutWorkspaceBackground(background.fill, local, radius, color);
     if (background.mirrors.empty()) {
       return;
     }
@@ -1465,7 +1485,15 @@ namespace umbriel {
 
   void Overview::refreshEffectBindings() {
     if (m_active) {
-      syncCardEffects();
+      if (m_carousel) {
+        if (effectRegistry().carouselShader() == nullptr) {
+          forceClose();
+        } else {
+          applyProgress();
+        }
+      } else {
+        syncCardEffects();
+      }
     }
   }
 
@@ -1534,7 +1562,7 @@ namespace umbriel {
     wlr_scene_node_place_above(
         &background.tree->node, state.strip != nullptr ? &state.strip->node : &state.backgroundTint->node
     );
-    if (config().appearance.shadow.enabled) {
+    if (!m_carousel && config().appearance.shadow.enabled) {
       const float clear[4] = {};
       background.shadow = wlr_scene_shadow_create(background.tree, 0, 0, 0, 0.0F, clear);
     }
@@ -1562,6 +1590,12 @@ namespace umbriel {
     // passive buffer mirrors, then re-derive their overview crop and scale.
     const SceneUpdateBatch batch(self->m_server->scene());
     syncCardSurfaces(card);
+    if (self->m_carousel) {
+      // Coalesce commits from all mirrored surfaces into the next frame's layout.
+      self->onViewPresentationChanged(card->view);
+      wlr_output_schedule_frame(card->owner->output->wlr());
+      return;
+    }
     PreviewMetrics metrics{};
     if (previewMetrics(*card->owner, *self->m_server, self->zoom(), metrics)) {
       const View* liveTarget = self->liveTargetView();
@@ -1642,6 +1676,13 @@ namespace umbriel {
       return std::ranges::find(order, card->view) - order.begin();
     };
     if (std::ranges::is_sorted(state.cards, {}, rank)) {
+      return;
+    }
+    if (m_carousel) {
+      std::ranges::stable_sort(state.cards, {}, rank);
+      for (const auto& card : state.cards) {
+        wlr_scene_node_raise_to_top(&card->tree->node);
+      }
       return;
     }
     // A dragged card sits in the overview root. The others restack upward from the lowest one's slot, so nodes kept
@@ -2052,15 +2093,31 @@ namespace umbriel {
       std::vector<size_t> visible;
       visible.reserve(group->workspaceCount());
       for (size_t index = 0; index < group->workspaceCount(); ++index) {
+        if (m_carousel) {
+          if (carouselFace(
+                  index, group->workspaceCount(), state->rowScroll.target(), 1.0, config().overview.carousel.scale,
+                  state->carouselZoom, state->carouselElevation
+              )
+                  .visible) {
+            visible.push_back(index);
+          }
+          continue;
+        }
         const wlr_box preview = previewBox(metrics, state->rowScroll.target(), index);
         wlr_box shown{};
         if (wlr_box_intersection(&shown, &preview, &metrics.outputBox)) {
           visible.push_back(index);
         }
       }
-      std::ranges::stable_sort(visible, [state](size_t left, size_t right) {
-        const double leftDistance = std::abs(static_cast<double>(left) - state->rowScroll.target());
-        const double rightDistance = std::abs(static_cast<double>(right) - state->rowScroll.target());
+      std::ranges::stable_sort(visible, [this, state, group](size_t left, size_t right) {
+        const auto distance = [&](size_t index) {
+          const double position = m_carousel
+              ? carouselNearest(index, state->rowScroll.target(), group->workspaceCount())
+              : static_cast<double>(index);
+          return std::abs(position - state->rowScroll.target());
+        };
+        const double leftDistance = distance(left);
+        const double rightDistance = distance(right);
         return leftDistance == rightDistance ? left < right : leftDistance < rightDistance;
       });
 
@@ -2224,6 +2281,16 @@ namespace umbriel {
       state->tileShadows = wlr_scene_tree_create(state->tree);
       state->activeWorkspaceIndex = group->active() != nullptr ? group->active()->index() : 0;
       state->rowScroll.snap(static_cast<double>(state->activeWorkspaceIndex));
+      if (m_carousel) {
+        PreviewMetrics metrics{};
+        const auto* pointer = m_server->cursor()->wlr();
+        if (previewMetrics(*state, *m_server, 1.0, metrics) && boxContains(metrics.outputBox, pointer->x, pointer->y)) {
+          state->carouselElevation = (1.0 - 2.0 * (pointer->y - metrics.outputBox.y) / metrics.outputBox.height)
+              * config().overview.carousel.maxElevation
+              * std::numbers::pi
+              / 180.0;
+        }
+      }
       OutputState* raw = state.get();
       m_outputs.push_back(std::move(state));
       populateCards(*raw);
@@ -2270,6 +2337,7 @@ namespace umbriel {
       switchPick.group->activate(switchPick.target, false);
     }
 
+    m_carousel = !m_spread && config().overview.carousel.enabled && effectRegistry().carouselShader() != nullptr;
     buildState();
     if (m_outputs.empty()) {
       teardown();
@@ -2438,6 +2506,7 @@ namespace umbriel {
     }
     hideDropHint();
     m_pressCard = nullptr;
+    m_carouselPressButton = 0;
     m_pressWorkspace = nullptr;
     m_pressTab = nullptr;
     m_stripPressWorkspace = nullptr;
@@ -2501,10 +2570,13 @@ namespace umbriel {
     scheduleFrames();
   }
 
-  void Overview::animateRow(OutputState& state, double target, double releaseVelocity) {
+  void Overview::animateRow(OutputState& state, double target, double releaseVelocity, bool direct) {
     if (m_spread) {
       state.rowScroll.snap(target);
       return;
+    }
+    if (m_carousel && !direct) {
+      target = carouselNearest(target, state.rowScroll.current(), state.workspaceBackgrounds.size());
     }
     const auto& animation = config().animation;
     const auto& overview = animation.overview;
@@ -2562,7 +2634,11 @@ namespace umbriel {
           m_closing ? -1.0F : 1.0F
       );
     }
-    if (zoomTicked && !m_zoomAnim.animating()) {
+    if (!m_zoomAnim.animating()
+        && (zoomTicked || (m_carousel && m_closing && rowTicked))
+        && (!m_carousel || !m_closing || !std::ranges::any_of(m_outputs, [](const auto& state) {
+             return state->rowScroll.animating();
+           }))) {
       finishAnimation();
     }
     return m_zoomAnim.animating() || m_spreadReflow.animating() || active;
@@ -2591,7 +2667,7 @@ namespace umbriel {
     for (const auto& state : m_outputs) {
       const AnimatedValue& row = state->rowScroll;
       WorkspaceGroup* group = state->output->workspaceGroup();
-      if (group != nullptr && row.animating() && row.from() != row.target()) {
+      if (!m_carousel && group != nullptr && row.animating() && row.from() != row.target()) {
         carried.emplace_back(group, std::clamp(row.current() - row.target(), -1.0, 1.0), row.velocity());
       }
     }
@@ -2655,6 +2731,8 @@ namespace umbriel {
       m_spreadTree = nullptr;
     }
     m_spread = false;
+    m_carousel = false;
+    m_carouselPressButton = 0;
     m_spreadOutput = nullptr;
     m_spreadSelected = nullptr;
     m_spreadOrder.clear();
@@ -2908,7 +2986,7 @@ namespace umbriel {
     }
     Workspace* workspace = view->workspace();
     OutputState* state = stateForWorkspace(workspace);
-    if (Card* card = findCard(view); card != nullptr && animateClose && !m_spread) {
+    if (Card* card = findCard(view); card != nullptr && animateClose && !m_spread && !m_carousel) {
       snapshotCardForClose(*card);
     }
     dropCard(view);
@@ -3175,6 +3253,10 @@ namespace umbriel {
   // -: hit testing
 
   Overview::Card* Overview::cardAt(double lx, double ly) {
+    Workspace* hitWorkspace = m_carousel ? carouselPoint(lx, ly) : nullptr;
+    if (m_carousel && hitWorkspace == nullptr) {
+      return nullptr;
+    }
     // Topmost first: later outputs and later cards paint over earlier ones.
     // Hit testing uses the same output clip as rendering. The dragged card is
     // reparented to the unclipped root and hits everywhere.
@@ -3190,6 +3272,9 @@ namespace umbriel {
         if (!m_spread && card.get() != m_dragCard && !boxContains(metrics.outputBox, lx, ly)) {
           continue;
         }
+        if (m_carousel && card->view->workspace() != hitWorkspace) {
+          continue;
+        }
         if (boxContains(card->presentedBox, lx, ly)) {
           return card.get();
         }
@@ -3199,12 +3284,19 @@ namespace umbriel {
   }
 
   Overview::Card* Overview::closeButtonAt(double lx, double ly) {
+    Workspace* hitWorkspace = m_carousel ? carouselPoint(lx, ly) : nullptr;
+    if (m_carousel && hitWorkspace == nullptr) {
+      return nullptr;
+    }
     for (const auto& state : std::views::reverse(m_outputs)) {
       PreviewMetrics metrics{};
       if (!previewMetrics(*state, *m_server, zoom(), metrics)) {
         continue;
       }
       for (const auto& card : std::views::reverse(state->cards)) {
+        if (m_carousel && card->view->workspace() != hitWorkspace) {
+          continue;
+        }
         const CardControls& controls = card->controls;
         if (card->tree == nullptr
             || !card->tree->node.enabled
@@ -3260,6 +3352,13 @@ namespace umbriel {
   Workspace* Overview::workspaceAtPoint(
       double lx, double ly, OutputState** outState, size_t* outIndex, bool extendScrollingAxis, bool extendFilmstripEnds
   ) {
+    if (m_carousel) {
+      Workspace* workspace = carouselPoint(lx, ly, outState);
+      if (workspace != nullptr && outIndex != nullptr) {
+        *outIndex = workspace->index();
+      }
+      return workspace;
+    }
     const bool floatingDrag = m_dragCard != nullptr && m_dragCard->view != nullptr && m_dragCard->view->floating();
     for (const auto& state : m_outputs) {
       PreviewMetrics metrics{};
@@ -3428,6 +3527,9 @@ namespace umbriel {
   // -: input
 
   bool Overview::handleButton(uint32_t button, bool pressed, double lx, double ly, uint32_t timeMsec) {
+    if (m_carousel) {
+      return handleCarouselButton(button, pressed, lx, ly);
+    }
     if (m_spread) {
       return handleSpreadButton(button, pressed, lx, ly);
     }
@@ -3523,6 +3625,31 @@ namespace umbriel {
 
   void Overview::handleMotion(double lx, double ly, uint32_t timeMsec, bool positionChanged) {
     if (!interactive()) {
+      return;
+    }
+    if (m_carousel) {
+      if (positionChanged) {
+        if (Output* output = m_server->outputFromWlr(wlr_output_layout_output_at(m_server->outputLayout(), lx, ly));
+            output != m_pointerOutput) {
+          m_pointerOutput = output;
+          activateLiveTarget();
+        }
+        for (const auto& state : m_outputs) {
+          PreviewMetrics metrics{};
+          if (!previewMetrics(*state, *m_server, 1.0, metrics)) {
+            continue;
+          }
+          const auto& box = metrics.outputBox;
+          if (boxContains(box, lx, ly)) {
+            state->carouselElevation = (1.0 - 2.0 * (ly - box.y) / box.height)
+                * config().overview.carousel.maxElevation
+                * std::numbers::pi
+                / 180.0;
+          }
+        }
+        applyProgress();
+      }
+      updateCloseHover(lx, ly);
       return;
     }
     updateCloseHover(lx, ly);
@@ -3648,6 +3775,16 @@ namespace umbriel {
     if (group->active() == nullptr) {
       return false;
     }
+    if (m_carousel) {
+      OutputState* state = stateFor(output);
+      if (state == nullptr || group->workspaceCount() < 2) {
+        return false;
+      }
+      const double target = state->rowScroll.target() + delta;
+      group->select(group->workspaceAt(static_cast<size_t>(carouselIndex(target, group->workspaceCount()))));
+      animateRow(*state, target, 0, true);
+      return true;
+    }
     const int index = static_cast<int>(group->active()->index()) + delta;
     if (index < 0 || index >= static_cast<int>(group->workspaceCount())) {
       return false;
@@ -3676,7 +3813,7 @@ namespace umbriel {
     const bool horizontalWorkspaces = group != nullptr && group->workspaceAxis() == WorkspaceAxis::Horizontal;
     const int sign = direction < 0 ? -1 : 1;
     // Wheel input commits discrete targets on its physical axis, unlike continuous touchpad navigation.
-    if (vertical != horizontalWorkspaces) {
+    if (m_carousel || vertical != horizontalWorkspaces) {
       selectRelativeWorkspace(sign, output);
       return true;
     }
@@ -3702,7 +3839,7 @@ namespace umbriel {
   }
 
   Workspace* Overview::pointerScrollWorkspace(double lx, double ly) {
-    if (m_spread) {
+    if (m_spread || m_carousel) {
       return nullptr;
     }
     if (!interactive()) {
@@ -3801,7 +3938,7 @@ namespace umbriel {
     const double factor =
         axis == OverviewNavigation::Axis::Horizontal ? overview.scrollFactorHorizontal : overview.scrollFactorVertical;
     const auto travel = OverviewNavigation::travelFor(m_navigationSource);
-    if ((axis == OverviewNavigation::Axis::Horizontal) == m_navigationHorizontalWorkspaces) {
+    if (m_carousel || (axis == OverviewNavigation::Axis::Horizontal) == m_navigationHorizontalWorkspaces) {
       // The rows follow the fingers in both cases; panning is not a workspace step. While a card drag is live
       // the release settles without selecting anything (see endNavigation) and the drop re-resolves under the
       // stationary pointer instead; that is the pan-only contract the held card needs.
@@ -3813,10 +3950,11 @@ namespace umbriel {
       const auto last = static_cast<double>(group->workspaceCount() - 1);
       // snap() also stops any settle still running on this output; row animations elsewhere and the zoom continue.
       state->rowScroll.snap(
-          GesturePhysics::rubberBand(
-              m_navigationStart + m_navigation.position() * m_navigationScale, 0.0, last,
-              GesturePhysics::kOverscrollLimit
-          )
+          m_carousel ? m_navigationStart + m_navigation.position() * m_navigationScale
+                     : GesturePhysics::rubberBand(
+                           m_navigationStart + m_navigation.position() * m_navigationScale, 0.0, last,
+                           GesturePhysics::kOverscrollLimit
+                       )
       );
       applyProgress();
       if (m_dragCard != nullptr) {
@@ -3874,7 +4012,7 @@ namespace umbriel {
     }
 
     const bool alongWorkspaceAxis =
-        (m_navigation.axis() == OverviewNavigation::Axis::Horizontal) == m_navigationHorizontalWorkspaces;
+        m_carousel || (m_navigation.axis() == OverviewNavigation::Axis::Horizontal) == m_navigationHorizontalWorkspaces;
     if (!interactive()) {
       if (!alongWorkspaceAxis && workspace != nullptr) {
         if (ScrollingLayout* scrolling = workspace->scrollingLayout();
@@ -3893,6 +4031,14 @@ namespace umbriel {
       OutputState* state = stateFor(output);
       WorkspaceGroup* group = output->workspaceGroup();
       if (state == nullptr || group == nullptr || group->active() == nullptr) {
+        return;
+      }
+      if (m_carousel) {
+        const double target = cancelled
+            ? carouselNearest(group->active()->index(), state->rowScroll.current(), group->workspaceCount())
+            : std::round(projected);
+        group->select(group->workspaceAt(static_cast<size_t>(carouselIndex(target, group->workspaceCount()))));
+        animateRow(*state, target, cancelled ? 0.0 : m_navigation.velocity() * m_navigationScale, true);
         return;
       }
       const auto last = static_cast<double>(group->workspaceCount() - 1);
@@ -4181,6 +4327,11 @@ namespace umbriel {
   bool Overview::handleFallbackKey(uint32_t keysym) {
     if (!interactive()) {
       return false;
+    }
+    if (m_carousel
+        && (keysym == XKB_KEY_Left || keysym == XKB_KEY_Right || keysym == XKB_KEY_Up || keysym == XKB_KEY_Down)) {
+      selectRelativeWorkspace(keysym == XKB_KEY_Left || keysym == XKB_KEY_Up ? -1 : 1, nullptr);
+      return true;
     }
     if (handleShortcutKey(keysym)) {
       return true;
