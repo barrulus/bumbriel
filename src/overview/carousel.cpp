@@ -25,14 +25,20 @@ namespace umbriel {
       if (tree == nullptr) {
         return;
       }
-      state.carouselRows.push_back({.tree = tree, .face = {}});
+      auto* content = wlr_scene_tree_create(tree);
+      if (content == nullptr) {
+        wlr_scene_node_destroy(&tree->node);
+        return;
+      }
+      state.carouselRows.push_back({.tree = tree, .content = content, .face = {}});
     }
     // Reconcile parents before deleting surplus faces: surviving windows can
     // acquire a smaller row index when an empty dynamic workspace disappears.
     for (size_t i = 0; i < count; ++i) {
       auto& background = state.workspaceBackgrounds[i];
-      auto* tree = state.carouselRows[i].tree;
-      wlr_scene_tree_set_clip(tree, &metrics.outputBox);
+      auto& row = state.carouselRows[i];
+      row.sourceBox = metrics.outputBox;
+      auto* tree = row.content;
       if (background.tree != nullptr) {
         wlr_scene_node_reparent(&background.tree->node, tree);
         wlr_scene_node_lower_to_bottom(&background.tree->node);
@@ -41,10 +47,26 @@ namespace umbriel {
     bool reparented = false;
     for (const auto& card : state.cards) {
       if (card->workspaceIndex < count) {
-        auto* parent = state.carouselRows[card->workspaceIndex].tree;
+        auto& row = state.carouselRows[card->workspaceIndex];
+        auto* parent = row.content;
         if (card->tree->node.parent != parent) {
           wlr_scene_node_reparent(&card->tree->node, parent);
           reparented = true;
+        }
+        if (card->tree->node.enabled) {
+          const auto& box = card->presentedBox;
+          const int border = card->view->decorationBorderWidth()
+              + card->view->decorationOuterBorderWidth()
+              + card->view->borderEffectPadding();
+          const int left = std::min(row.sourceBox.x, static_cast<int>(std::floor(box.x)) - border);
+          const int top =
+              std::min(row.sourceBox.y, static_cast<int>(std::floor(box.y)) - border - card->view->titleBarHeight());
+          const int right =
+              std::max(row.sourceBox.x + row.sourceBox.width, static_cast<int>(std::ceil(box.x + box.width)) + border);
+          const int bottom = std::max(
+              row.sourceBox.y + row.sourceBox.height, static_cast<int>(std::ceil(box.y + box.height)) + border
+          );
+          row.sourceBox = {left, top, right - left, bottom - top};
         }
       }
     }
@@ -58,6 +80,30 @@ namespace umbriel {
       wlr_scene_node_destroy(&state.carouselRows.back().tree->node);
       state.carouselRows.pop_back();
     }
+    const auto& output = metrics.outputBox;
+    const double progress = std::clamp(m_progress, 0.0, 1.0);
+    std::array<double, 2> sceneSize{1, 1};
+    for (auto& row : state.carouselRows) {
+      // Reveal off-screen columns continuously. Returning to the desktop restores
+      // native-resolution capture instead of upscaling the full-workspace image.
+      auto& source = row.sourceBox;
+      source = {
+          static_cast<int>(
+              std::floor(std::lerp(static_cast<double>(output.x), static_cast<double>(source.x), progress))
+          ),
+          static_cast<int>(
+              std::floor(std::lerp(static_cast<double>(output.y), static_cast<double>(source.y), progress))
+          ),
+          static_cast<int>(
+              std::ceil(std::lerp(static_cast<double>(output.width), static_cast<double>(source.width), progress))
+          ),
+          static_cast<int>(
+              std::ceil(std::lerp(static_cast<double>(output.height), static_cast<double>(source.height), progress))
+          ),
+      };
+      sceneSize[0] = std::max(sceneSize[0], static_cast<double>(source.width) / output.width);
+      sceneSize[1] = std::max(sceneSize[1], static_cast<double>(source.height) / output.height);
+    }
     fx_animation_parameters backdrop{};
     backdrop.progress = backdrop.linear_progress = static_cast<float>(std::clamp(m_progress, 0.0, 1.0));
     backdrop.direction = 1;
@@ -68,8 +114,35 @@ namespace umbriel {
 
     for (size_t i = 0; i < count; ++i) {
       auto& row = state.carouselRows[i];
+      const auto& source = row.sourceBox;
+      const std::array<double, 4> viewport{
+          static_cast<double>(source.x - output.x) / output.width,
+          static_cast<double>(source.y - output.y) / output.height,
+          static_cast<double>(source.width) / output.width,
+          static_cast<double>(source.height) / output.height,
+      };
       row.face = carouselFace(
-          i, count, state.rowScroll.current(), m_progress, settings.scale, state.carouselZoom, state.carouselElevation
+          i, count, state.rowScroll.current(), m_progress, settings.scale, state.carouselZoom, state.carouselElevation,
+          viewport, sceneSize
+      );
+      // The effects compositor captures inside the output. Pack all source content
+      // into that capture first; the projection then places its full workspace face.
+      const double captureScale = std::min(1.0 / viewport[2], 1.0 / viewport[3]);
+      const wlr_fbox captured{
+          output.x + (output.width - source.width * captureScale) / 2,
+          output.y + (output.height - source.height * captureScale) / 2,
+          source.width * captureScale,
+          source.height * captureScale,
+      };
+      (void)wlr_scene_node_set_fractional_transform(
+          &row.content->node, captured.x - source.x * captureScale, captured.y - source.y * captureScale, captureScale,
+          captureScale
+      );
+      wlr_scene_tree_set_clip(row.content, &source);
+      // Keep wallpaper at native size/origin and extend its fill behind the extra columns.
+      layoutBackgroundRow(
+          state.workspaceBackgrounds[i], metrics, source, 1.0, output.x - source.x, output.y - source.y,
+          workspaceBackgroundRadius(), false
       );
       wlr_scene_node_set_enabled(&row.tree->node, row.face.visible);
       wlr_box bounds{};
@@ -89,6 +162,11 @@ namespace umbriel {
         domain->floats[1] = static_cast<float>(metrics.outputBox.y - bounds.y) / bounds.height;
         domain->floats[2] = static_cast<float>(metrics.outputBox.width) / bounds.width;
         domain->floats[3] = static_cast<float>(metrics.outputBox.height) / bounds.height;
+        auto* sampling = fx_parameters_add_uniform(&parameters, "carousel_source", FX_UNIFORM_VEC4, 1);
+        sampling->floats[0] = static_cast<float>(captured.x - bounds.x) / bounds.width;
+        sampling->floats[1] = static_cast<float>(captured.y - bounds.y) / bounds.height;
+        sampling->floats[2] = static_cast<float>(captured.width) / bounds.width;
+        sampling->floats[3] = static_cast<float>(captured.height) / bounds.height;
         wlr_scene_node_set_animation(&row.tree->node, FX_SLOT_OVERVIEW, effectRegistry().carouselShader(), &parameters);
         wlr_scene_node_set_animation_output_clip(&row.tree->node, &metrics.outputBox);
         wlr_scene_node_set_animation_isolation(&row.tree->node, FX_SLOT_OVERVIEW, row.tree);

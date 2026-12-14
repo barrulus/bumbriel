@@ -353,6 +353,8 @@ namespace umbriel {
 
     struct CarouselRow {
       wlr_scene_tree* tree = nullptr;
+      wlr_scene_tree* content = nullptr;
+      wlr_box sourceBox{};
       CarouselFace face;
     };
     struct OutputState {

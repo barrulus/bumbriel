@@ -32,7 +32,28 @@ UMBRIEL_TEST(carouselPickingFollowsTiltAndRejectsBackdrop) {
   const auto a = flat.source(0.6, 0.6), b = tilted.source(0.6, 0.6);
   CHECK(a.has_value() && b.has_value());
   CHECK(std::abs((*a)[1] - (*b)[1]) > 0.01);
-  CHECK(!carouselFace(2, 4, 0, 1, 0.65, 1, 0).visible);
+  const auto back = carouselFace(2, 4, 0, 1, 0.65, 1, 0);
+  CHECK(back.visible);
+  CHECK(back.source(0.5, 0.5).has_value());
+}
+
+UMBRIEL_TEST(carouselWideWorkspaceFitsAndPicksBeyondTheMonitorViewport) {
+  const std::array<double, 4> viewport{-1, 0, 4, 1};
+  const auto face = carouselFace(0, 4, 0, 1, 0.65, 1, 0, viewport, {4, 1});
+  const auto left = face.source(0.2, 0.5), right = face.source(0.8, 0.5);
+  CHECK(left.has_value() && right.has_value());
+  CHECK((*left)[0] < 0);
+  CHECK((*right)[0] > 1);
+  CHECK(!face.source(0.1, 0.5).has_value());
+  const auto native = carouselFace(0, 4, 0, 0, 0.65, 3, 0.6, viewport, {4, 1});
+  const auto point = native.source(0.3, 0.7);
+  CHECK(point.has_value());
+  CHECK(std::abs((*point)[0] - 0.3) < 1e-8);
+  CHECK(std::abs((*point)[1] - 0.7) < 1e-8);
+  const auto tall = carouselFace(0, 4, 0, 1, 0.65, 1, 0, {0, -1, 1, 4}, {1, 4});
+  const auto bottom = tall.source(0.5, 0.8);
+  CHECK(bottom.has_value());
+  CHECK((*bottom)[1] > 1);
 }
 
 UMBRIEL_TEST(carouselWrapsWithoutTakingTheLongWayAround) {
