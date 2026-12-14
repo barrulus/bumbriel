@@ -6469,3 +6469,17 @@ UMBRIEL_TEST(windowWorkspaceSelectorsPreserveTypesAndRejectInvalidRules) {
     CHECK(containsDiagnostic(store, "match.workspace"));
   }
 }
+
+UMBRIEL_TEST(workspaceCaptureProtectionLoadsAndRefreshesOnReload) {
+  const TempConfig file;
+  ConfigStore& store = umbriel::configStore();
+  store.setRootPath(file.path(), true);
+  file.write("[[workspace]]\nname = \"private\"\nblock_capture = true\n");
+  CHECK(store.reload().success);
+  CHECK(store.config().workspaceRules.front().blockCapture.value_or(false));
+  file.write("[[workspace]]\nname = \"private\"\nblock_capture = false\n");
+  const auto changed = store.reload();
+  CHECK(changed.success);
+  CHECK(changed.effects.workspaceLayout);
+  CHECK(!store.config().workspaceRules.front().blockCapture.value_or(true));
+}

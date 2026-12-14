@@ -102,6 +102,44 @@ namespace umbriel {
       return std::ranges::any_of(rules, [](const WindowRule& rule) { return rule.attachToParent.has_value(); });
     }
 
+    bool sameWindowRuleStructure(const std::vector<WindowRule>& before, const std::vector<WindowRule>& after) {
+      if (before.size() != after.size()) {
+        return false;
+      }
+      for (size_t i = 0; i < before.size(); ++i) {
+        if (before[i] == after[i]) {
+          continue;
+        }
+        // Existing rules can receive a new wallpaper palette without changing
+        // their matches, geometry, effects, or behavior.
+        auto previous = before[i];
+        for (auto color : {
+                 &WindowRule::borderColorFocused,
+                 &WindowRule::borderColorUnfocused,
+                 &WindowRule::borderColorOuter,
+                 &WindowRule::titleBarBackground,
+                 &WindowRule::titleBarBackgroundUnfocused,
+                 &WindowRule::titleBarText,
+                 &WindowRule::titleBarTextUnfocused,
+                 &WindowRule::titleBarClose,
+                 &WindowRule::titleBarCloseGlyph,
+                 &WindowRule::titleBarCloseGlyphHover,
+                 &WindowRule::titleBarMaximize,
+                 &WindowRule::titleBarMaximizeGlyph,
+                 &WindowRule::titleBarMaximizeGlyphHover,
+                 &WindowRule::titleBarMinimize,
+                 &WindowRule::titleBarMinimizeGlyph,
+                 &WindowRule::titleBarMinimizeGlyphHover,
+             }) {
+          previous.*color = after[i].*color;
+        }
+        if (previous != after[i]) {
+          return false;
+        }
+      }
+      return true;
+    }
+
     bool sameOutputDirectScanoutPolicy(const OutputRule* before, const OutputRule* after) {
       static const OutputRule defaults;
       const OutputRule& lhs = before != nullptr ? *before : defaults;
@@ -266,7 +304,10 @@ namespace umbriel {
         .layerEffects = sceneBlur || before.layerRules != after.layerRules,
         .animation = before.animation != after.animation,
         .input = before.input != after.input || before.hotCorners != after.hotCorners,
-        .overviewPresentation = before.overview != after.overview || before.colors != after.colors,
+        .overviewPresentation = before.overview != after.overview
+            || before.appearance != after.appearance
+            || focusAppearance
+            || !sameWindowRuleStructure(before.windowRules, after.windowRules),
         .internalUi = before.colors != after.colors || before.general.modKey != after.general.modKey,
         .effects = effectsChanged,
         .dialogAttachment = before.general.attachModalDialogs != after.general.attachModalDialogs

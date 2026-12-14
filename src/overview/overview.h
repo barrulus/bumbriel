@@ -112,6 +112,7 @@ namespace umbriel {
     void onFocusChanged();
     // Rebind cached selections after renderer replacement without advancing policy.
     void refreshEffectBindings();
+    void refreshColors();
     // Coalesce card geometry refreshes from view resize animation ticks. Views
     // advance before overlays, so the overview consumes the latest presented
     // size once per frame regardless of how many views resized together.
@@ -353,6 +354,8 @@ namespace umbriel {
 
     struct CarouselRow {
       wlr_scene_tree* tree = nullptr;
+      wlr_scene_tree* content = nullptr;
+      wlr_box sourceBox{};
       CarouselFace face;
     };
     struct OutputState {

@@ -72,4 +72,21 @@ await_window born-private
 assert_hidden
 "$UMBRIEL" msg overview-open > /dev/null
 assert_hidden
+# Workspace-level privacy still wins over an explicitly matching window-rule exception.
+"$UMBRIEL" msg overview-close > /dev/null
+cat >> "$UMBRIEL_CONFIG" <<'CONFIG'
+[[workspace]]
+name = "private"
+block_capture = true
+[[window_rule]]
+match.workspace = "private"
+block_capture = false
+CONFIG
+"$UMBRIEL" msg config-reload > /dev/null
+assert_hidden
+green=$("$UMBRIEL_PIXEL_PROBE" "$IMAGE" count 'g>0.9&&r<0.1&&b<0.1')
+((green == 0)) || { echo 'window rule exposed a private workspace'; exit 1; }
+sed -i '/name = "private"/{n;s/block_capture = true/block_capture = false/;}' "$UMBRIEL_CONFIG"
+"$UMBRIEL" msg config-reload > /dev/null
+assert_visible
 echo 'workspace rules follow movement, reordering, output transfers, mapping, reload, and direct sharing'

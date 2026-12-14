@@ -85,7 +85,9 @@ Open it with the normal workspace overview action (`Mod+O` by default). The spre
 - Click a window to enter its workspace and focus it. Click face background to restore that workspace's remembered focus. Clicking outside the faces leaves the carousel open. Enter accepts the current workspace; Escape closes it.
 - Middle-click a window, or use its close button, to close it. Shortcut badges and configured window actions remain available.
 
-Each output has its own carousel and camera. `backdrop = true` draws a static starfield behind the faces; disabling it uses the normal overview background. Wallpaper, window content, and decorations remain live. The selected workspace returns to full size as the overview closes.
+Each output has its own carousel and camera. A face expands to contain its workspace's windows, including columns beyond the screen's current scroll position. The camera fits the widest or tallest workspace; Ctrl-scroll adjusts that fitted view. Both sides of each face remain visible when exposed by rotation or tilt, with nearer faces covering those behind them.
+
+`backdrop = true` draws a static starfield behind the faces; disabling it uses the normal overview background. Wallpaper, window content, and decorations remain live. The selected workspace returns to its native size and scroll position as the overview closes.
 
 The carousel is a workspace selector. Use the flat overview to drag windows between workspaces or pan an overflowing layout strip.
 

@@ -143,6 +143,12 @@ namespace umbriel {
         }
       }
       m_cursor->cancelStaleTiledResize();
+      // Privacy also applies to detached workspaces and to dialogs outside their layout membership.
+      for (const auto& view : views()) {
+        if (view != nullptr) {
+          view->refreshCaptureProtection();
+        }
+      }
     }
     if (effects.viewChrome) {
       for (View* view : sortedEffectViews()) {
@@ -219,6 +225,9 @@ namespace umbriel {
         m_overview->forceClose();
       }
       applyConfig(result.effects);
+      if (result.effects.viewChrome) {
+        m_overview->refreshColors();
+      }
       if (result.change.general) {
         fx_renderer_set_nvidia_sync_workaround(m_renderer, config().general.nvidiaSyncWorkaround);
         if (m_xwayland != nullptr) {
