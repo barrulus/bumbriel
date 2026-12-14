@@ -1067,7 +1067,7 @@ namespace umbriel {
     refreshDesktop(state);
     if (m_spread) {
       layoutSpreadBackground(state, metrics);
-    } else {
+    } else if (!m_carousel) {
       layoutWorkspaceBackgrounds(state, metrics);
     }
 
@@ -3283,7 +3283,7 @@ namespace umbriel {
         if (card->tree == nullptr || !card->tree->node.enabled || (m_spread && !card->spread.included)) {
           continue;
         }
-        if (!m_spread && card.get() != m_dragCard && !boxContains(metrics.outputBox, lx, ly)) {
+        if (!m_spread && !m_carousel && card.get() != m_dragCard && !boxContains(metrics.outputBox, lx, ly)) {
           continue;
         }
         if (m_carousel && card->view->workspace() != hitWorkspace) {
@@ -3321,7 +3321,7 @@ namespace umbriel {
         }
         // Workspace cards render through their output's clip; a button clipped away must not take the press.
         wlr_box hit = controls.closeBox;
-        if (!m_spread && !wlr_box_intersection(&hit, &controls.closeBox, &metrics.outputBox)) {
+        if (!m_spread && !m_carousel && !wlr_box_intersection(&hit, &controls.closeBox, &metrics.outputBox)) {
           continue;
         }
         if (boxContains(hit, lx, ly)) {

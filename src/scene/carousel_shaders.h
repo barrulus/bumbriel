@@ -4,13 +4,14 @@ namespace umbriel {
   inline constexpr const char* kCarouselProjection = R"(
 uniform vec3 carousel_inverse[3];
 uniform vec4 carousel_domain;
+uniform vec4 carousel_source;
 vec4 animation(vec2 uv) {
   vec3 p = vec3((uv - carousel_domain.xy) / carousel_domain.zw, 1.0);
   vec3 q = vec3(dot(carousel_inverse[0], p), dot(carousel_inverse[1], p), dot(carousel_inverse[2], p));
   if (q.z <= 0.0) return vec4(0.0);
   vec2 source = q.xy / q.z;
   if (any(lessThan(source, vec2(0.0))) || any(greaterThan(source, vec2(1.0)))) return vec4(0.0);
-  return umbriel_sample(carousel_domain.xy + source * carousel_domain.zw);
+  return umbriel_sample(carousel_source.xy + source * carousel_source.zw);
 }
 )";
 
