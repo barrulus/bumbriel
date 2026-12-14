@@ -645,6 +645,12 @@ namespace umbriel {
         .dialog = shellParent() != nullptr,
         .castTarget = m_server->viewCaptured(*this),
         .layout = m_workspace != nullptr ? std::optional{m_workspace->layoutMode()} : std::nullopt,
+        .workspaceName = m_workspace != nullptr && !m_workspace->scratchpad() && m_workspace->named()
+            ? std::optional{m_workspace->name()}
+            : std::nullopt,
+        .workspaceIndex = m_workspace != nullptr && !m_workspace->scratchpad() && m_workspace->attached()
+            ? std::optional{m_workspace->index() + 1}
+            : std::nullopt,
     };
   }
 

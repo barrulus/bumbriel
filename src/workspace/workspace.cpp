@@ -347,7 +347,7 @@ namespace umbriel {
     }
     for (const auto& view : m_server->views()) {
       if (view != nullptr && view->workspace() == this) {
-        view->refreshCaptureProtection();
+        view->refreshStateRuleEffects();
       }
     }
     m_server->scheduleIpcWindowsEvent();
@@ -3545,13 +3545,13 @@ namespace umbriel {
       changed = true;
     }
     if (changed) {
-      m_server->scheduleIpcWorkspacesEvent();
-      // Include attached dialogs, which are not layout members.
+      // Position changes can alter rules without moving a window. Include dialogs outside the layout membership.
       for (const auto& view : m_server->views()) {
         if (view != nullptr && view->workspace() == this) {
-          view->refreshCaptureProtection();
+          view->refreshStateRuleEffects();
         }
       }
+      m_server->scheduleIpcWorkspacesEvent();
     }
   }
 
