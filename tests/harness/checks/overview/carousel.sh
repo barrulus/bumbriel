@@ -55,16 +55,46 @@ native=$(red_pixels native)
 opened=$(red_pixels open)
 ((opened > native / 3 && opened < native / 2)) || { echo "carousel scale incorrect: native=$native overview=$opened"; exit 1; }
 
-# Pointer elevation must alter the face's projected area. Returning to centre
-# must restore it, with no accumulating camera drift.
+# Passive motion never moves the camera. A held drag changes elevation and
+# releasing over a window must not activate it; the angle persists after release.
 pointer move 640 40
+shot passive
+(( $(red_pixels passive) == opened )) || { echo 'passive pointer motion tilted the camera'; exit 1; }
+pointer move 640 360 press 272 move 640 40 release 272
 shot tilted
 tilted=$(red_pixels tilted)
-((tilted < opened * 99 / 100)) || { echo "pointer did not tilt the face: $opened -> $tilted"; exit 1; }
+((tilted < opened * 99 / 100)) || { echo "drag did not tilt the face: $opened -> $tilted"; exit 1; }
 pointer move 640 360
+shot released
+(( $(red_pixels released) == tilted )) || { echo 'released camera followed the pointer'; exit 1; }
+pointer move 640 40 press 272 move 640 360 release 272
 shot centred
 centred=$(red_pixels centred)
 ((centred == opened)) || { echo "camera did not return to centre: $opened -> $centred"; exit 1; }
+
+# Horizontal dragging rotates freely and selects its nearest workspace without
+# leaving the overview. Reverse travel restores the original face.
+pointer move 640 360 press 272 move 0 360 release 272
+shot dragged
+[[ $("$UMBRIEL_WORKSPACE_CLIENT") == 2 ]] || { echo 'horizontal drag failed to rotate to the next workspace'; exit 1; }
+green=$("$UMBRIEL_PIXEL_PROBE" "$UMBRIEL_RUNTIME_DIR/dragged.png" count 'g > 0.7 && r < 0.1 && b < 0.1')
+((green > 1000 && green < native * 3 / 4)) || { echo 'drag release activated or lost the face'; exit 1; }
+pointer press 272 move 640 360 release 272
+shot drag-return
+(( $(red_pixels drag-return) == opened )) || { echo 'reverse drag did not restore the face'; exit 1; }
+
+# A disconnected pointer cannot leave a camera grab swallowing future input.
+pointer move 640 360 press 273 move 700 400
+shot disconnected
+pointer move 900 600
+shot after-disconnect
+read -r x y w h < <("$UMBRIEL_PIXEL_PROBE" "$UMBRIEL_RUNTIME_DIR/disconnected.png" bbox 'r > 0.8 && g < 0.1 && b < 0.1')
+read -r next_x next_y next_w next_h < <("$UMBRIEL_PIXEL_PROBE" "$UMBRIEL_RUNTIME_DIR/after-disconnect.png" bbox 'r > 0.8 && g < 0.1 && b < 0.1')
+[[ "$x $y $w $h" == "$next_x $next_y $next_w $next_h" ]] || { echo 'disconnected pointer left a camera grab'; exit 1; }
+"$UMBRIEL" msg overview-close >/dev/null
+"$UMBRIEL" settle
+"$UMBRIEL" msg overview-open >/dev/null
+"$UMBRIEL" settle
 
 pointer_hold 1280 720 mod ctrl notch -1 -- mod none
 shot zoomed
@@ -111,7 +141,13 @@ pointer move 10 360 click 272
 shot background-click
 green=$("$UMBRIEL_PIXEL_PROBE" "$UMBRIEL_RUNTIME_DIR/background-click.png" count 'g > 0.7 && r < 0.1 && b < 0.1')
 ((green > 1000 && green < native * 3 / 4)) || { echo "backdrop click selected or lost the workspace"; exit 1; }
-pointer move 640 360 click 272
+# Pan moves the projected face in screen pixels and picking follows it.
+pointer move 640 360 press 273 move 800 440 release 273
+shot panned
+read -r x y w h < <("$UMBRIEL_PIXEL_PROBE" "$UMBRIEL_RUNTIME_DIR/panned.png" bbox 'g > 0.7 && r < 0.1 && b < 0.1')
+read -r old_x old_y _ _ < <("$UMBRIEL_PIXEL_PROBE" "$UMBRIEL_RUNTIME_DIR/background-click.png" bbox 'g > 0.7 && r < 0.1 && b < 0.1')
+(( x == old_x + 160 && y == old_y + 80 )) || { echo "pan did not follow the drag: $old_x,$old_y -> $x,$y"; exit 1; }
+pointer move "$((x + w / 2))" "$((y + h / 2))" click 272
 shot selected
 [[ $("$UMBRIEL" windows --json | jq -r '.[] | select(.active) | .title') == carousel-green ]] || { echo "face click failed to focus its window: $("$UMBRIEL" windows --json)"; exit 1; }
 green=$("$UMBRIEL_PIXEL_PROBE" "$UMBRIEL_RUNTIME_DIR/selected.png" count 'g > 0.7 && r < 0.1 && b < 0.1')

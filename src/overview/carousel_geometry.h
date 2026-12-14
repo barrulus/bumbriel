@@ -54,7 +54,8 @@ namespace umbriel {
 
   inline CarouselFace carouselFace(
       size_t index, size_t count, double position, double progress, double scale, double zoom, double elevation,
-      std::array<double, 4> viewport = {0, 0, 1, 1}, std::array<double, 2> sceneSize = {1, 1}
+      std::array<double, 4> viewport = {0, 0, 1, 1}, std::array<double, 2> sceneSize = {1, 1},
+      std::array<double, 2> pan = {0, 0}
   ) {
     CarouselFace face;
     if (count == 0) {
@@ -79,7 +80,7 @@ namespace umbriel {
       const double z = radius * (std::cos(angle) - 1) - std::sin(orientation) * x;
       const double py = std::cos(tilt) * y + std::sin(tilt) * z;
       const double w = focal + std::sin(tilt) * y - std::cos(tilt) * z;
-      return std::array{(px * size + w) / 2, (py * size + w) / 2, w};
+      return std::array{(px * size + w) / 2 + pan[0] * p * w, (py * size + w) / 2 + pan[1] * p * w, w};
     };
     const auto a = project(0, 0), b = project(1, 0), c = project(0, 1), d = project(1, 1);
     if (std::min({a[2], b[2], c[2], d[2]}) <= 0.05) {

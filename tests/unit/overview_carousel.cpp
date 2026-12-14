@@ -9,7 +9,7 @@ using namespace umbriel;
 UMBRIEL_TEST(carouselNativeLandingIsIdentityForEveryWorkspace) {
   for (size_t count : {1U, 2U, 3U, 8U, 64U}) {
     for (size_t index = 0; index < count; ++index) {
-      const auto face = carouselFace(index, count, index, 0, 0.65, 3, 0.6);
+      const auto face = carouselFace(index, count, index, 0, 0.65, 3, 0.6, {0, 0, 1, 1}, {1, 1}, {0.3, -0.2});
       CHECK(face.visible);
       for (const auto uv : {std::array{0.1, 0.2}, std::array{0.5, 0.5}, std::array{0.9, 0.8}}) {
         const auto source = face.source(uv[0], uv[1]);
@@ -32,6 +32,11 @@ UMBRIEL_TEST(carouselPickingFollowsTiltAndRejectsBackdrop) {
   const auto a = flat.source(0.6, 0.6), b = tilted.source(0.6, 0.6);
   CHECK(a.has_value() && b.has_value());
   CHECK(std::abs((*a)[1] - (*b)[1]) > 0.01);
+  const auto panned = carouselFace(0, 4, 0, 1, 0.65, 1, 0.5, {0, 0, 1, 1}, {1, 1}, {0.2, -0.1});
+  const auto moved = panned.source(0.8, 0.5);
+  CHECK(moved.has_value());
+  CHECK(std::abs((*moved)[0] - (*b)[0]) < 1e-8);
+  CHECK(std::abs((*moved)[1] - (*b)[1]) < 1e-8);
   const auto back = carouselFace(2, 4, 0, 1, 0.65, 1, 0);
   CHECK(back.visible);
   CHECK(back.source(0.5, 0.5).has_value());
