@@ -267,6 +267,7 @@ namespace umbriel {
       View* owner = &view;
       for (; owner != nullptr && remaining > 0; owner = parent(*owner), --remaining) {
         excluded |= owner->m_ruleCaptureBlocked;
+        excluded |= owner->m_workspace != nullptr && owner->m_workspace->captureBlocked();
       }
       return excluded || owner != nullptr;
     };
