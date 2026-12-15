@@ -67,6 +67,16 @@ namespace umbriel {
     // A width no caption reaches, to measure one uncut. Pango widths are in 1/1024 pixel units in an int.
     constexpr int kUncutCaptionWidth = 1 << 16;
 
+    AnimationCurve overviewCurve(const Config::Animation::Overview& settings, bool workspace, bool carouselClosing) {
+      auto curve = workspace && !carouselClosing ? settings.workspaceCurve : settings.curve;
+      if (carouselClosing && curve.easing == Easing::Spring) {
+        // The whole desktop grows from a small 3D face. A fast spring spends
+        // most of that travel in its first few frames; ease into and out of it.
+        curve.easing = Easing::EaseInOutCubic;
+      }
+      return curve;
+    }
+
     // Offset of an item of `itemExtent` along a card edge at `origin` with `extent`: just far enough to clear
     // `clipStart`, the start of the usable area, never past the card's opposite inset, where a card scrolled out of
     // view keeps it.
@@ -2515,6 +2525,9 @@ namespace umbriel {
     clearMiddlePress();
     m_pendingFocus = focus;
     m_pendingCursorWarp = warpCursor && config().input.cursor.followsFocus && focus != nullptr;
+    if (m_carousel) {
+      m_closing = true;
+    }
     for (const auto& state : m_outputs) {
       const WorkspaceGroup* group = state->output->workspaceGroup();
       if (group != nullptr && group->active() != nullptr) {
@@ -2557,13 +2570,14 @@ namespace umbriel {
       return;
     }
     m_zoomAnim.snap(0.0);
-    if (overview.curve.easing == Easing::Spring) {
+    const auto curve = overviewCurve(overview, false, m_carousel && closing);
+    if (curve.easing == Easing::Spring) {
       // Physics mode, so the tail can end once it no longer moves a pixel. The zoom runs the span from where the
       // gesture left off to the target, so a release speed given in progress per second is that speed over this span.
       const double span = m_targetProgress - m_progressFrom;
-      m_zoomAnim.settleSpring(1.0, overview.curve.spring, span != 0.0 ? releaseVelocity / span : 0.0);
+      m_zoomAnim.settleSpring(1.0, curve.spring, span != 0.0 ? releaseVelocity / span : 0.0);
     } else {
-      m_zoomAnim.retarget(1.0, overview.durationMs, overview.curve);
+      m_zoomAnim.retarget(1.0, overview.durationMs, curve);
     }
     // A gesture release hands over mid-motion. Starting the clock at the release, not at the next tick, keeps that tick
     // from repeating the last gesture frame.
@@ -2587,10 +2601,11 @@ namespace umbriel {
       applyProgress();
       return;
     }
-    if (overview.workspaceCurve.easing == Easing::Spring) {
-      state.rowScroll.settleSpring(target, overview.workspaceCurve.spring, releaseVelocity);
+    const auto curve = overviewCurve(overview, true, m_carousel && m_closing);
+    if (curve.easing == Easing::Spring) {
+      state.rowScroll.settleSpring(target, curve.spring, releaseVelocity);
     } else {
-      state.rowScroll.retarget(target, overview.durationMs, overview.workspaceCurve);
+      state.rowScroll.retarget(target, overview.durationMs, curve);
     }
     state.rowScroll.seedStartMsec(static_cast<double>(m_server->animationClockMsec()));
     // Animations only tick from an output frame; kick one so an idle desktop

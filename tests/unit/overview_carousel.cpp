@@ -91,4 +91,14 @@ UMBRIEL_TEST(carouselPairRemainsPickableHalfwayBetweenWorkspaces) {
   }
 }
 
+UMBRIEL_TEST(carouselEqualFacesLeaveAGapBetweenTheirEdges) {
+  for (size_t count : {3U, 4U, 8U}) {
+    const auto left = carouselFace(0, count, 0.5, 1, 0.65, 1, 0);
+    const auto right = carouselFace(1, count, 0.5, 1, 0.65, 1, 0);
+    CHECK(left.visible && right.visible);
+    CHECK(!left.source(0.5, 0.5).has_value());
+    CHECK(!right.source(0.5, 0.5).has_value());
+  }
+}
+
 int main() { return RUN_TESTS(); }

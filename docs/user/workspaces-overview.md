@@ -86,9 +86,9 @@ Open it with the normal workspace overview action (`Mod+O` by default). The spre
 - Click a window to enter its workspace and focus it. Click face background to restore that workspace's remembered focus. Clicking outside the faces leaves the carousel open. Enter accepts the current workspace; Escape closes it.
 - Middle-click a window, or use its close button, to close it. Shortcut badges and configured window actions remain available.
 
-Each output has its own carousel and camera. A face expands to contain its workspace's windows, including columns beyond the screen's current scroll position. The camera fits the widest or tallest workspace; Ctrl-scroll adjusts that fitted view. Both sides of each face remain visible when exposed by rotation or tilt, with nearer faces covering those behind them.
+Each output has its own carousel and camera. A face expands to contain its workspace's windows, including columns beyond the screen's current scroll position. The ring leaves a gap between faces even when their widths match; smaller workspaces retain extra space around them. The camera fits the widest or tallest workspace; Ctrl-scroll adjusts that fitted view. Both sides of each face remain visible when exposed by rotation or tilt, with nearer faces covering those behind them.
 
-`backdrop = true` draws a static starfield behind the faces; disabling it uses the normal overview background. Wallpaper, window content, and decorations remain live. The selected workspace returns to its native size and scroll position as the overview closes.
+`backdrop = true` draws a static starfield behind the faces; disabling it uses the normal overview background. Wallpaper, window content, and decorations remain live. The selected workspace returns to its native size and scroll position as the overview closes. Rotation and zoom share the return timing. With a spring overview curve, the carousel return uses a smooth ease-in/ease-out over `animation.overview.duration_ms` instead; other configured overview curves are preserved.
 
 The carousel is a workspace selector. Use the flat overview to drag windows between workspaces or pan an overflowing layout strip.
 
