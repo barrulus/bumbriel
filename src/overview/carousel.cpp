@@ -365,7 +365,9 @@ namespace umbriel {
       const auto count = state->workspaceBackgrounds.size();
       state->rowScroll.snap(m_carouselDragRow - dx / box.width * static_cast<double>(count) / 2.0);
       const double limit = config().overview.carousel.maxElevation * std::numbers::pi / 180.0;
-      state->carouselElevation = std::clamp(m_carouselDragElevation - dy / box.height * 2 * limit, -limit, limit);
+      // Keep tilt responsive regardless of output height or the configured cap.
+      constexpr double radiansPerPixel = 0.4 * std::numbers::pi / 180.0;
+      state->carouselElevation = std::clamp(m_carouselDragElevation - dy * radiansPerPixel, -limit, limit);
     }
     applyProgress();
   }

@@ -243,7 +243,7 @@ namespace umbriel {
       static const registry::Fields<C> carousel{
           boolean("enabled", &C::enabled),
           real("scale", 0.1, 0.9, &C::scale),
-          real("max_elevation", 0.0, 60.0, &C::maxElevation),
+          real("max_elevation", 0.0, 85.0, &C::maxElevation),
           boolean("backdrop", &C::backdrop),
       };
       static const registry::Fields<S> spread{

@@ -29,7 +29,6 @@ workspace_wallpaper = false
 [overview.carousel]
 enabled = true
 scale = 0.65
-max_elevation = 35
 backdrop = true
 CONFIG
 "$UMBRIEL" msg config-reload >/dev/null
@@ -60,17 +59,20 @@ opened=$(red_pixels open)
 pointer move 640 40
 shot passive
 (( $(red_pixels passive) == opened )) || { echo 'passive pointer motion tilted the camera'; exit 1; }
-pointer move 640 360 press 272 move 640 40 release 272
-shot tilted
-tilted=$(red_pixels tilted)
-((tilted < opened * 99 / 100)) || { echo "drag did not tilt the face: $opened -> $tilted"; exit 1; }
-pointer move 640 360
-shot released
-(( $(red_pixels released) == tilted )) || { echo 'released camera followed the pointer'; exit 1; }
-pointer move 640 40 press 272 move 640 360 release 272
-shot centred
-centred=$(red_pixels centred)
-((centred == opened)) || { echo "camera did not return to centre: $opened -> $centred"; exit 1; }
+# A short drag reaches a near-vertical view in either direction with defaults.
+for target_y in 160 560; do
+  pointer move 640 360 press 272 move 640 "$target_y" release 272
+  shot tilted
+  tilted=$(red_pixels tilted)
+  ((tilted > 1000 && tilted < opened / 3)) || { echo "short drag did not reach near vertical: $opened -> $tilted"; exit 1; }
+  pointer move 640 360
+  shot released
+  (( $(red_pixels released) == tilted )) || { echo 'released camera followed the pointer'; exit 1; }
+  pointer move 640 "$target_y" press 272 move 640 360 release 272
+  shot centred
+  centred=$(red_pixels centred)
+  ((centred == opened)) || { echo "camera did not return to centre: $opened -> $centred"; exit 1; }
+done
 
 # Horizontal dragging rotates freely and selects its nearest workspace without
 # leaving the overview. Reverse travel restores the original face.
