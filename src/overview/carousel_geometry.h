@@ -64,7 +64,13 @@ namespace umbriel {
     face.viewport = viewport;
     const double angle = count > 1 ? 2 * std::numbers::pi * (static_cast<double>(index) - position) / count : 0;
     // Two workspaces orbit as separate planes; a two-sided prism has no volume.
-    const double radius = sceneSize[0] * (count <= 1 ? 0 : count == 2 ? 1 : 1 / std::tan(std::numbers::pi / count));
+    // Reserve space between even equally wide faces instead of joining their
+    // edges into a closed prism. Smaller workspaces retain their extra breathing room.
+    const double radius = 1.18
+        * sceneSize[0]
+        * (count <= 1       ? 0
+               : count == 2 ? 1
+                            : 1 / std::tan(std::numbers::pi / count));
     const double orientation = count == 2 ? std::sin(angle) * std::numbers::pi / 3 : angle;
     const double p = std::clamp(progress, 0.0, 1.0);
     const double tilt = elevation * p;

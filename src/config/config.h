@@ -1276,7 +1276,7 @@ namespace umbriel {
       struct Carousel {
         bool enabled = false;
         double scale = 0.65;
-        double maxElevation = 35;
+        double maxElevation = 85;
         bool backdrop = true;
         bool operator==(const Carousel&) const = default;
       } carousel;

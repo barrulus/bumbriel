@@ -6433,14 +6433,14 @@ UMBRIEL_TEST(overviewCarouselConfigurationLoadsIndependently) {
 [overview.carousel]
 enabled = true
 scale = 0.7
-max_elevation = 25
+max_elevation = 85
 backdrop = false
 )");
   CHECK(store.reload().success);
   const auto& carousel = store.config().overview.carousel;
   CHECK(carousel.enabled);
   CHECK_EQ(carousel.scale, 0.7);
-  CHECK_EQ(carousel.maxElevation, 25);
+  CHECK_EQ(carousel.maxElevation, 85);
   CHECK(!carousel.backdrop);
   CHECK_EQ(store.config().overview.zoom, 0.5);
 }
