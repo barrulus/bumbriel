@@ -81,8 +81,19 @@ jobs:
       - uses: nix-community/cache-nix-action@7df957e333c1e5da7721f60227dbba6d06080569 # v7
         with:
           primary-key: nix-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('flake.lock', 'nix/*.nix') }}
+      - name: Configure Cachix
+        uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
+        with:
+          name: bumbriel
+          authToken: '${{ secrets.CACHIX_TOKEN }}'
+          # Push explicitly below, including outputs restored from the Actions cache.
+          skipPush: true
       - name: Build release package
-        run: nix build .#default --no-link --print-build-logs
+        run: nix build .#default --no-link --print-build-logs --print-out-paths > "$RUNNER_TEMP/umbriel-store-paths"
+      - name: Publish release package to Cachix
+        env:
+          CACHIX_AUTH_TOKEN: ${{ secrets.CACHIX_TOKEN }}
+        run: cachix push bumbriel < "$RUNNER_TEMP/umbriel-store-paths"
 
   required:
     name: Required

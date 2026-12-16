@@ -166,26 +166,27 @@ When `settings` is omitted, both modules leave the user configuration path untou
 
 ### Binary cache
 
-Pre-built `x86_64-linux` and `aarch64-linux` packages for Umbriel and its portal are available from [Cachix](https://app.cachix.org/cache/umbriel). Add the cache to the NixOS configuration to avoid compiling them locally:
+This fork publishes Umbriel packages to the [bumbriel Cachix cache](https://app.cachix.org/cache/bumbriel). CI builds and uploads `x86_64-linux` on pushes to `main`; the scheduled or manually dispatched Extended checks workflow builds and uploads `aarch64-linux`. A revision is available only after its package upload succeeds. These jobs publish the compositor, not the separate portal package.
+
+Enable the cache with the Cachix CLI:
+
+```sh
+cachix use bumbriel
+```
+
+For declarative NixOS configuration, use the substituter and public signing key shown on the cache's setup page, then rebuild the system.
+
+Track this fork and choose a revision whose package upload has completed:
 
 ```nix
 {
-  nix.settings = {
-    extra-substituters = [ "https://noctalia.cachix.org" ];
-    extra-trusted-public-keys = [ "noctalia.cachix.org-1:pCOR47nnMEo5thcxNDtzWpOxNFQsBRglJzxWPp3dkU4=" ];
-  };
+  inputs.umbriel.url = "github:weegulus/bumbriel/main";
 }
 ```
 
-Umbriel must use the locked `nixpkgs` input it was built against for its store paths to match the cache. Do not set `inputs.umbriel.inputs.nixpkgs.follows` when using the binary cache.
+Umbriel must use the locked `nixpkgs` input it was built against for its store paths to match the cache. Do not set `inputs.umbriel.inputs.nixpkgs.follows` when using the binary cache. Local source changes also produce different store paths from CI's published package.
 
-The [`cachix`](https://github.com/noctalia-dev/umbriel/tree/cachix) branch points to the latest commit that CI cached successfully. Track it instead of `main` to avoid selecting a commit whose binaries are not available yet:
-
-```nix
-{
-  inputs.umbriel.url = "github:noctalia-dev/umbriel/cachix";
-}
-```
+Publishing requires the repository Actions secret `CACHIX_TOKEN` to have write access to the `bumbriel` cache. The workflows explicitly upload the package and its runtime dependencies, including outputs restored from GitHub Actions' internal cache; an upload failure fails the package job.
 
 ### Using bundled effects
 
