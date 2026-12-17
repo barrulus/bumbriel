@@ -175,10 +175,10 @@ namespace umbriel {
 
     for (const auto& view : self->m_registry.all()) {
       // A presented view gets its callbacks from the outputs that draw it, including the outgoing workspace mid-slide,
-      // and a background_render view from its own faster tick. A suspended one gets them only to commit a configure it
-      // still owes, such as a resize while hidden.
+      // unless its column is clipped off every output, and a background_render view from its own faster tick. A
+      // suspended one gets them only to commit a configure it still owes, such as a resize while hidden.
       if (!view->mapped()
-          || view->presented()
+          || (view->presented() && view->drawnOnOutput())
           || view->backgroundRender()
           || (view->suspended() && !view->configureOutstanding())) {
         continue;
@@ -210,7 +210,7 @@ namespace umbriel {
     }
 
     bool needsBackgroundRender(const View& view) {
-      return view.mapped() && view.backgroundRender() && !view.presented();
+      return view.mapped() && view.backgroundRender() && !(view.presented() && view.drawnOnOutput());
     }
   } // namespace
 

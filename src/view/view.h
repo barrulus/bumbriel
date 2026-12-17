@@ -112,6 +112,9 @@ namespace umbriel {
     bool configureAcknowledged() const;
     // True while the shared scene draws the window: its frame and every ancestor are enabled.
     bool presented() const;
+    // True while some output draws one of the window's surfaces. A presented column clipped off its output's strip is
+    // not, and no output sends it frame callbacks.
+    bool drawnOnOutput() const;
     void updateDimBehind();
     // Suspends a mapped window that is neither presented nor drawn off the scene, and resumes it otherwise. Callers
     // schedule it through Server::scheduleSuspensionSync.

@@ -169,6 +169,23 @@ namespace umbriel {
     return wlr_scene_node_coords(&m_sceneTree->node, &x, &y);
   }
 
+  bool View::drawnOnOutput() const {
+    if (m_sceneTree == nullptr) {
+      return false;
+    }
+    bool drawn = false;
+    wlr_scene_node_for_each_buffer(
+        &m_sceneTree->node,
+        [](wlr_scene_buffer* buffer, int /*sx*/, int /*sy*/, void* data) {
+          if (buffer->primary_output != nullptr && wlr_scene_surface_try_from_buffer(buffer) != nullptr) {
+            *static_cast<bool*>(data) = true;
+          }
+        },
+        &drawn
+    );
+    return drawn;
+  }
+
   void View::syncSuspendedState() {
     // A tiled opener waits hidden only until the arrange that places it, so it is about to show, not hidden.
     if (!m_mapped || m_tiledOpeningDeferred) {
