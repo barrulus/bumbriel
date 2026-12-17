@@ -61,6 +61,8 @@ The README covers routine builds and running Umbriel. Contributor checks and spe
 | `just asan`                      | Build with AddressSanitizer (see [AddressSanitizer](#addresssanitizer))                                                                                    |
 | `just run <mode> [startup]`      | Build and run a nested session, optionally spawning a command                                                                                              |
 | `just test`                      | Run the Meson test suite: unit tests plus the umbrielfx suites                                                                                             |
+| `just pre-push`                  | Run the checks a push must pass first: `tools/ci/format.sh` (CI's quality checks), then `just test`. lefthook runs it before `git push`                    |
+| `just push [args ...]`           | Run `just pre-push`, then push with `jj git push` in a jj clone or `git push` otherwise                                                                    |
 | `just gpu-test`                  | Run GPU-dependent renderer and capture checks; they need a DRM render node, so `just test` does not cover them                                             |
 | `just check [filter ...]`        | Run the headless compositor harness (`tests/harness/check.sh`): every check, or the ones whose names contain a fragment. See [Tests](#tests)               |
 | `just check-stress <name> [n]`   | Run `n` copies (default 32) of one harness check at once, to expose races that load reveals                                                                |
@@ -198,7 +200,7 @@ Static analysis uses [clang-tidy](https://clang.llvm.org/extra/clang-tidy/) with
 
 `just configure <mode>` creates a root `compile_commands.json` symlink to the selected Meson build directory, so clangd and clang-tidy see the build you are working in.
 
-The repo also includes `lefthook.yml`. Run `lefthook install` to install the pre-commit hook; it runs `just format-code` when C, C++, or shader files are staged and `just format-docs` when Markdown or MDX files are staged, then refreshes the git index for tracked formatting changes.
+The repo also includes `lefthook.yml`. Run `lefthook install` to install its hooks. The pre-commit hook runs `just format-code` when C, C++, or shader files are staged and `just format-docs` when Markdown or MDX files are staged, then refreshes the git index for tracked formatting changes. The pre-push hook runs `just pre-push`, so `git push` stops when the quality checks or unit tests fail. jj runs no git hooks, so in a jj clone push with `just push` (for example `just push --remote origin -b main`), which runs the same gate first. To keep typing `jj push`, add `push = ["util", "exec", "--", "just", "push"]` under `[aliases]` in your jj config.
 
 ### Naming Conventions
 

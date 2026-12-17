@@ -145,6 +145,22 @@ test-workflows:
     shellcheck tools/ci/*.sh
     python3 -m unittest discover -s .github/workflows/scripts -p 'test_*.py'
 
+# The checks a push must pass first: CI's quality checks, then the unit tests. lefthook runs it before `git push`; jj runs no git hooks, so jj users push with `just push`.
+pre-push:
+    bash tools/ci/format.sh
+    just test
+
+# Run the pre-push gate, then push with the clone's VCS: `just push --remote github -b main` under jj, `just push origin main` under git.
+push *args: pre-push
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if [[ -d .jj ]]; then
+        jj git push "$@"
+    else
+        # The gate already ran, so lefthook's pre-push hook would only repeat it.
+        git push --no-verify "$@"
+    fi
+
 # Fail on a new dependency between src/ directories or a new server/server.h includer; `just check-deps --update` rewrites the baseline.
 check-deps *args:
     python3 .github/workflows/scripts/check-dependencies.py {{args}}
