@@ -89,7 +89,7 @@ namespace umbriel {
     // references resolve, but it renders plainly.
     ShaderSource shader = {};
     // Additional ordered material passes; shader remains the first pass.
-    std::vector<ShaderSource> passes;
+    std::vector<ShaderSource> passes = {}; // NOLINT(readability-redundant-member-init)
     BackdropInput backdropInput = {};
     bool palette = false;
     int padding = 0;          // border: 0-1024 logical px
