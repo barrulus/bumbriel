@@ -162,7 +162,7 @@ namespace umbriel {
       View* view = nullptr;
       std::string scratchpad;
       std::string returnOutput;
-      // Full-output-relative x/y fractions retained until the displaced output returns.
+      // x/y fractions of the pad's usable-area size basis, retained until the displaced output returns.
       std::optional<std::array<double, 2>> displacedPosition;
       std::string returnWorkspace;
       size_t returnWorkspaceIndex = 0;

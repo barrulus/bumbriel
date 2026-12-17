@@ -1657,7 +1657,8 @@ namespace umbriel {
       }
       if (scratchpad->displacedOutput.empty() && from != nullptr && from->wlr()->name != nullptr) {
         scratchpad->displacedOutput = from->wlr()->name;
-        const wlr_box homeArea = from->layoutBox();
+        // In the pad's size basis, so a later remap of that basis (a bar mapping on return) cannot shift the restore.
+        const wlr_box homeArea = scratchpad->usableArea.value_or(usableArea(*m_server, from));
         for (Entry& entry : m_entries) {
           if (entry.scratchpad != name || entry.view == nullptr || homeArea.width <= 0 || homeArea.height <= 0) {
             continue;
@@ -1769,7 +1770,7 @@ namespace umbriel {
       }
       scratchpad = findScratchpad(name);
       if (home != nullptr && scratchpad != nullptr) {
-        const wlr_box homeArea = home->layoutBox();
+        const wlr_box homeArea = scratchpad->usableArea.value_or(usableArea(*m_server, home));
         for (Entry& entry : m_entries) {
           if (entry.scratchpad != name || entry.view == nullptr) {
             continue;
