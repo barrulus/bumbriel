@@ -7,6 +7,7 @@
 #include "input/pending_releases.h"
 #include "input/shortcuts_inhibit.h"
 #include "output/connector_hdr_state.h"
+#include "output/dpms_hold.h"
 #include "output/enable_overrides.h"
 #include "scene/border_rect.h"
 #include "scene/effect_registry.h"
@@ -594,6 +595,7 @@ namespace umbriel {
     bool applyOutputManagerConfig(wlr_output_configuration_v1* config, bool testOnly);
     bool commitOutputEnabled(Output& target, bool enabled);
     bool initialOutputEnabled(const Output& output);
+    [[nodiscard]] bool takeDpmsHold(const Output& output);
     void rememberOutputEnableOverride(const Output& output, bool enabled);
     void restoreDisplacedViews();
     void refreshDisplacedWorkspace(Workspace& workspace);
@@ -924,6 +926,7 @@ namespace umbriel {
     // different identified monitors. An output-policy config reload clears
     // them.
     OutputEnableOverrides m_outputEnableOverrides;
+    OutputDpmsHold m_outputDpmsHold;
     ConnectorHdrState m_connectorHdrState;
     Dirty m_dirty = Dirty::None;
     ViewRegistry m_registry;

@@ -684,6 +684,9 @@ namespace umbriel {
   }
 
   void Server::removeOutput(Output* output) {
+    if (output->dpmsOff() && !m_stopping) {
+      m_outputDpmsHold.remember(output->identity(), OutputDpmsHold::Clock::now());
+    }
     if (m_ipc != nullptr) {
       m_ipc->forgetLiveProducer(*output);
     }
@@ -1610,6 +1613,10 @@ namespace umbriel {
       return *override;
     }
     return output.configuredEnabled();
+  }
+
+  bool Server::takeDpmsHold(const Output& output) {
+    return m_outputDpmsHold.take(output.identity(), OutputDpmsHold::Clock::now());
   }
 
   void Server::rememberOutputEnableOverride(const Output& output, bool enabled) {

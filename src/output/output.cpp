@@ -259,10 +259,16 @@ namespace umbriel {
 
     applyCursorConfig();
     m_desktopEnabled = m_server->initialOutputEnabled(*this);
+    // A sink that dropped hotplug detect while asleep comes back as a new output, which must not undo the DPMS-off.
+    m_dpmsOff = m_desktopEnabled && m_server->takeDpmsHold(*this);
+    if (m_dpmsOff) {
+      kLog.info("output '{}': staying powered off across reconnect", m_output->name);
+    }
     if (!applyConfiguredState()) {
       // Do not advertise a logical output whose initial backend enable failed.
       // Keeping it disabled lets a later output-enable action retry the commit.
       m_desktopEnabled = false;
+      m_dpmsOff = false;
     }
     updateSceneSdrWhite();
     if (desktopEnabled()) {
