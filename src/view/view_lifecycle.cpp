@@ -594,6 +594,13 @@ namespace umbriel {
     if (draggedToplevel) {
       setFadeAlpha(1.0F);
       m_fade.snap(1.0);
+    } else if (m_onActiveWorkspace && m_inScratchpad) {
+      // A scratchpad owns its show animation; windows_in would drive the scratchpad effect at its own duration.
+      const auto& scratchpad = config().animation.scratchpad;
+      if (config().animation.enabled && scratchpad.enabled) {
+        setFadeAlpha(0.0F);
+        animateFadeTo(1.0F, scratchpad.durationMs, scratchpad.curve);
+      }
     } else if (m_onActiveWorkspace) {
       const auto& animation = config().animation;
       const auto& open = animation.windowsIn;
