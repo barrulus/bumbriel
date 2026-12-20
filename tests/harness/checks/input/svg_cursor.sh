@@ -118,7 +118,7 @@ EOF
 env -u WAYLAND_DISPLAY -u DISPLAY -u UMBRIEL_SOCKET -u DBUS_SESSION_BUS_ADDRESS \
   DBUS_SYSTEM_BUS_ADDRESS="unix:path=$STARTUP/no-system-bus" \
   XDG_RUNTIME_DIR="$STARTUP" XDG_STATE_HOME="$STARTUP/state" WLR_BACKENDS=headless \
-  WLR_LIBINPUT_NO_DEVICES=1 WLR_HEADLESS_OUTPUTS=1 \
+  WLR_LIBINPUT_NO_DEVICES=1 WLR_HEADLESS_OUTPUTS=1 UMBRIEL_CONFIG_WATCH=0 \
   "$UMBRIEL" -c "$STARTUP/config.toml" -s "printenv XCURSOR_THEME > $STARTUP/exported-theme" \
   > "$STARTUP/server.log" 2>&1 &
 startup_pid=$!
@@ -155,6 +155,52 @@ if ! jq -e '.image.texture_width == 6 and .image.texture_height == 6' <<< "$stat
   echo "SVG startup lost its fallback theme after reload: $state"
   exit 1
 fi
+
+# Exercise a real filtered render, then kill the worker before the uncached
+# second frame. The timer must fall back and an unchanged config reload must
+# replace the dead worker. Keep using this existing private startup instance.
+(
+  export UMBRIEL_SOCKET="$STARTUP/umbriel-wayland-0.sock"
+  export XDG_RUNTIME_DIR="$STARTUP" WAYLAND_DISPLAY=wayland-0
+  WORKER_THEME="$STARTUP/worker-theme"
+  cp -r "$THEME" "$WORKER_THEME"
+  sed -i 's/delays = \[60, 60\]/delays = [2000, 2000]/' "$WORKER_THEME/theme.toml"
+  cat > "$WORKER_THEME/default/f0.svg" <<'EOF'
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 24">
+  <defs><filter id="blur"><feGaussianBlur stdDeviation="0.7"/></filter></defs>
+  <rect x="2" y="2" width="44" height="20" fill="red" filter="url(#blur)"/>
+</svg>
+EOF
+  sed -i "s|^theme = \".*\"|theme = \"$WORKER_THEME\"|; s/^size = 48$/size = 24/" "$STARTUP/config.toml"
+  "$UMBRIEL" msg config-reload > /dev/null
+  "$POINTER" 1280 720 move 640 360 > /dev/null
+  await_image "filtered worker cursor" '.image.texture_width == 192 and .image.texture_height == 96'
+  worker_pid=$(pgrep -P "$startup_pid" -f -- '--cursor-svg-worker')
+  [[ $worker_pid =~ ^[0-9]+$ ]] || { echo "expected one SVG worker, got $worker_pid"; exit 1; }
+  kill -KILL "$worker_pid"
+
+  # Cached pixels remain owned by the compositor after the helper dies.
+  grim -c -o HEADLESS-1 "$STARTUP/filtered-cursor.png"
+  read -r red green blue < <("$UMBRIEL_PIXEL_PROBE" "$STARTUP/filtered-cursor.png" pixel 652 354)
+  if ((red < 200 || green > 40 || blue > 40)); then
+    echo "filtered cursor pixels were lost after worker exit: $red $green $blue"
+    exit 1
+  fi
+  "$UMBRIEL" msg spawn "printf ok > '$STARTUP/spawn-after-filter'" > /dev/null
+  for _ in $(seq 80); do
+    [[ -s $STARTUP/spawn-after-filter ]] && break
+    sleep 0.05
+  done
+  [[ $(< "$STARTUP/spawn-after-filter") == ok ]]
+  await_image "failed animation fallback" '.image.texture_width == 3 and .image.texture_height == 3'
+  "$UMBRIEL" msg config-reload > /dev/null
+  await_image "worker reload recovery" '.image.texture_width == 192 and .image.texture_height == 96'
+  replacement_pid=$(pgrep -P "$startup_pid" -f -- '--cursor-svg-worker')
+  [[ $replacement_pid =~ ^[0-9]+$ && $replacement_pid != "$worker_pid" ]]
+)
+
+# Restore the empty theme for the configured-environment startup check below.
+sed -i "s|^theme = \".*\"|theme = \"$EMPTY\"|" "$STARTUP/config.toml"
 kill "$startup_pid"
 wait "$startup_pid"
 trap - EXIT
@@ -167,7 +213,7 @@ rm "$STARTUP/exported-theme"
 env -u WAYLAND_DISPLAY -u DISPLAY -u UMBRIEL_SOCKET -u DBUS_SESSION_BUS_ADDRESS \
   XCURSOR_THEME=nonexistent-startup-theme DBUS_SYSTEM_BUS_ADDRESS="unix:path=$STARTUP/no-system-bus" \
   XDG_RUNTIME_DIR="$STARTUP" XDG_STATE_HOME="$STARTUP/state" WLR_BACKENDS=headless \
-  WLR_LIBINPUT_NO_DEVICES=1 WLR_HEADLESS_OUTPUTS=1 \
+  WLR_LIBINPUT_NO_DEVICES=1 WLR_HEADLESS_OUTPUTS=1 UMBRIEL_CONFIG_WATCH=0 \
   "$UMBRIEL" -c "$STARTUP/config.toml" -s "printenv XCURSOR_THEME > $STARTUP/exported-theme" \
   > "$STARTUP/server.log" 2>&1 &
 startup_pid=$!
@@ -196,4 +242,4 @@ kill "$startup_pid"
 wait "$startup_pid"
 trap - EXIT
 
-echo "SVG cursor rendering, animation, scalable sizing, fallback, and startup work"
+echo "SVG rendering, animation, worker failure/reload, captured pixels, spawning, fallback, and startup work"

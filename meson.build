@@ -977,6 +977,7 @@ core_sources = files(
   'src/input/text_input.cpp',
   'src/input/cursor.cpp',
   'src/input/cursor_svg.cpp',
+  'src/input/cursor_svg_worker.cpp',
   'src/input/gestures.cpp',
   'src/input/cursor_constraint.cpp',
   'src/input/cursor_button.cpp',

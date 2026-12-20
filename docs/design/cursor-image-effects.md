@@ -1,6 +1,6 @@
 # Cursor platform: image sampling, live effects and scalable themes
 
-Status: experimental implementation branch `feat/cursor-platform`, started on 2026-12-20. The SVG provider is ported from Mathew-D's contribution; shared cursor-image sampling and live effects remain proposed. See the implementation record below for validation and blockers.
+Status: experimental implementation branch `feat/cursor-platform`, started on 2026-12-20. The SVG provider is ported from Mathew-D's contribution, with parsing/rasterization subsequently isolated in a helper process. Shared cursor-image sampling and live effects remain proposed. See the implementation record below for validation and remaining gates.
 
 Build a tested cursor-image foundation that supports both read-only trails and effects on the live cursor. Keep cursor ownership and input policy centralized, with image acquisition, visual transformation and hardware/software presentation as explicit responsibilities. Establish pixel, lifecycle and performance tests first; then deliver each feature independently on that foundation.
 
@@ -180,6 +180,12 @@ For crisp enlargement, allow a known theme shape to supply a higher-resolution r
 | E1 / E2 / E3: echo and community effects | One echo preset, then separate conversions of `sandevistan` and `pointer-smear`.                                                                                                   | Each depends only on PR 2. They can land before live effects. Test unavailable-image and old-build compatibility. Inspect community sources at implementation time.                      |
 | A: optional author tooling               | Cursor PNG export for offline previews, if authors need it.                                                                                                                        | Separate need and PR; explicitly choose source or styled image and reuse screenshot delivery policy.                                                                                     |
 
+### Configurable motion history
+
+Treat history duration as a separate preset/configuration feature. Current short history retains up to eight samples for 300 ms; `umbriel_pointer_path[64]` selects up to 64 samples over two seconds, at roughly 32 ms spacing. Preserve these defaults and shader interfaces. Add a bounded per-preset retention duration, with matching fade semantics and tests for expiry, damage and the last scheduled frame. Keep sample count and spacing bounded; extending duration must not silently create unbounded storage or promise unchanged temporal detail.
+
+This positional history remains part of the platform. The SVG provider supplies pixels, the source-image cache supplies the resolved image, and motion history supplies positions/ages. Image trails combine them; live motion effects can reuse the motion information. Retaining different cursor images for historical samples is a separate capability, not implied by keeping two seconds of positions. A shader can already fade earlier, but shortening engine retention can also stop frame scheduling earlier. No history configuration changes are included in the SVG worker implementation.
+
 The dependency structure is a shared image foundation with independent trail, live-sprite and theme work. Live cursor effects are part of the goal, not an indefinite follow-up. An image per historical sample and cross-output trail persistence remain separate additions. The minimal convincing platform demonstration is one genuine image-based trail and one live sprite shader, both working on themed and client-owned cursors with the same underlying source contract.
 
 Use a fork integration branch for combined visual testing, but produce each upstream candidate from a clean upstream base or its explicitly declared predecessor. Each commit series must build, test and describe one outcome without depending on the fork's material, palette, audio or workspace experiments. Rebase later candidates after their prerequisite merges. Do not extract all later styles in one large patch. PRs 2 and 3 each carry their correctness, capture and lifecycle tests; those are not deferred to the later behavior or artwork PRs.
@@ -238,14 +244,14 @@ These are baseline checks of existing behavior. They do not establish correctnes
 
 Branch `feat/cursor-platform` starts from fork commit `49c5bee3`. Commit `02e0c3cb` ports Mathew-D's `50e4ad67ba52c5be52eb60d41b841c258ad95d9b` with the original authorship and cherry-pick attribution. Cursor image selection and SVG animation now live in `cursor_image.cpp`, preserving the newer declarative ownership paths. Dependency changes use the fork's Meson/Nix setup and existing CI workflows. Xcursor remains the default.
 
-This is an experimental baseline, not an upstream-ready SVG PR. The next SVG change should isolate parsing/rasterization in an exec'd helper with bounded requests, failure recovery and compositor-owned image buffers. Keep that change reviewable separately from this port. Do not solve it by adding background threads to the compositor or relying on freeing an `RsvgHandle` to stop librsvg workers.
+This port established an experimental baseline, not an upstream-ready SVG PR. Its immediate threading blocker was addressed in the separate worker-isolation change below, preserving the original author's commit.
 
-The concrete blocker is reproducible with pinned librsvg **2.63.4**: a standalone process has **1 thread before parsing, 1 after parsing, 25 after rendering Gaussian blur, and 25 after releasing the handle and Cairo objects** on this machine. The exact worker count depends on the environment. This proves persistent library-created threads, not a reproduced spawn deadlock; it invalidates assuming direct filtered SVG rendering preserves the single-threaded process required by the documented spawn implementation.
+The original blocker is reproducible with pinned librsvg **2.63.4**: a standalone process has **1 thread before parsing, 1 after parsing, 25 after rendering Gaussian blur, and 25 after releasing the handle and Cairo objects** on this machine. The exact worker count depends on the environment. This proves persistent library-created threads, not a reproduced spawn deadlock; it invalidates assuming direct filtered SVG rendering preserves the single-threaded process required by the documented spawn implementation.
 
 Before proposing the SVG feature upstream:
 
-- Isolate librsvg work and prove the compositor gains no raster worker threads; exercise spawning applications after rendering filtered artwork, worker failure and shutdown.
-- Bound file sizes, animation/frame counts, raster allocations (including Xwayland), aggregate cache memory and helper execution time. Review reload and failed-frame fallback.
+- Preserve the worker isolation, spawning, recovery and shutdown regressions described below.
+- Complete aggregate resource budgets: metadata sizes, animation/frame counts, retained SVG bytes, cache memory and worker memory. Measure cold-theme/animation latency. Per-SVG bytes, raster dimensions (including Xwayland) and request deadlines are now bounded, but those do not establish a whole-theme budget.
 - Add pixel integration coverage for animated ownership changes, hide/show, reload and mixed output scales; validate native hardware/software cursor presentation and capture. The imported loader tests read pixels, while its compositor check chiefly observes geometry and state.
 - Run the extracted feature on clean upstream and record the remaining native evidence before opening its feature PR. The shared-image and live-effects stages in this plan remain separate work.
 
@@ -305,3 +311,24 @@ cc /tmp/umbriel-svg-threads.c -o /tmp/umbriel-svg-threads \
   $(pkg-config --cflags --libs librsvg-2.0 cairo)
 /tmp/umbriel-svg-threads
 ```
+
+## SVG worker isolation
+
+The next implementation isolates all librsvg parsing and rasterization in a lazy helper per SVG theme, launched by self-exec with `--cursor-svg-worker`. The compositor retains immutable SVG bytes and its own Cairo/wlroots buffers; the helper returns intrinsic dimensions or premultiplied ARGB32 pixels. It reparses on cache misses and owns no compositor, Wayland or GPU objects. Existing cached renders avoid both IPC and SVG work on pointer motion.
+
+Startup closes inherited non-standard descriptors before exec and resets child signal state. The child passes a pidfd for itself over the socket, so the parent's global child reaper cannot introduce a PID-reuse race when cancelling a request. Linux pidfd support is required; failures take the Xcursor path. The helper exits on socket EOF, is killed on parent death, and is terminated when the theme is destroyed. The pidfd approach follows the lifetime guarantees documented by [pidfd_open](https://man7.org/linux/man-pages/man2/pidfd_open.2.html) and [pidfd_send_signal](https://man7.org/linux/man-pages/man2/pidfd_send_signal.2.html).
+
+Both ends bound each SVG request to **1 MiB** and each raster to **1024 × 1024** pixels. Startup has a two-second deadline, each exchange has a two-second deadline, and synchronous teardown waits at most 100 ms before leaving any pending reap to the existing handler. The normal cursor path keeps its existing 256-pixel supersampling cap; oversized raw Xwayland rasters are rejected. These are protocol/allocation bounds, not whole-theme or process-memory budgets.
+
+A failed exchange disables that helper instance, preventing repeated timeouts on new cursor requests. Already cached buffers remain valid. An animation whose next frame cannot be rendered switches to the Xcursor fallback. Any subsequent successful config reload can replace a failed helper, including an unchanged configuration; the normal configuration-diff shortcut otherwise prevents that recovery. A malformed individual SVG can fail without disabling an otherwise healthy helper.
+
+Validation on the pinned environment:
+
+- **205/205 Meson targets passed, zero skips.** The SVG target now has 21 cases, adding thread/descriptor isolation, timeout/no-retry behavior, crash/cache/replacement behavior, and request/source limits to the original pixel/geometry cases.
+- **15/15 focused compositor checks passed** in 13.32 seconds. The expanded existing SVG check captures a filtered cursor after killing the helper, checks the retained red pixels, spawns a command, observes animation fallback, and reloads unchanged settings to recover. Its private startup instances explicitly disable the file watcher so an automatic reload cannot hide the recovery transition.
+- Targeted clang-tidy passed for the worker, theme loader, cursor lifecycle/image paths, config-reload integration and SVG tests.
+- Negative control: temporarily restoring direct filtered rendering in the compositor made the isolation test fail with **25 threads instead of 1**. The temporary regression was removed. The integration check also failed at unchanged-config recovery before the reload hook was added.
+
+No new harness or production test-only API was introduced. The worker entry point is the same production path used by both the compositor and its loader tests. Mathew-D's attributed import remains a separate commit.
+
+Remaining gates include metadata/frame/aggregate cache limits, helper memory and cold-miss latency, broader animated ownership/hide/scale coverage, native cursor-plane validation and an extracted clean-upstream run. Exchanges remain synchronous: a bad cache miss can delay the event loop until the deadline, so isolation alone is not evidence of acceptable latency for large real themes. The native hardware-plane path has not been manually validated by these headless checks.

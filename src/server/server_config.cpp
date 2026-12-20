@@ -249,6 +249,11 @@ namespace umbriel {
         m_overview->forceClose();
       }
       applyConfig(result.effects);
+      // A successful reload is also the recovery boundary for a failed cursor
+      // raster worker, even when no configuration values changed.
+      if (!result.effects.input) {
+        m_cursor->retryFailedTheme();
+      }
       if (result.effects.viewChrome) {
         m_overview->refreshColors();
       }

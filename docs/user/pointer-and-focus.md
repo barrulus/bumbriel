@@ -74,7 +74,7 @@ hide_on_touch = true
 
 If `backend` is omitted, Umbriel uses Xcursor. With `backend = "svg"`, `theme` is a path to a cursor theme directory. If it contains a `cursors_scalable/` directory, that layout is used; otherwise the directory is scanned for `<name>.svg` files.
 
-On the `feat/cursor-platform` development branch, SVG support is experimental. Filtered SVG rendering creates persistent librsvg threads in the compositor, conflicting with its application-spawning assumptions. Keep Xcursor for normal sessions until rasterization is isolated; see the [implementation record](../design/cursor-image-effects.md#implementation-starting-point-svg-provider) for validation and remaining work.
+On the `feat/cursor-platform` development branch, SVG support is experimental. SVG files are limited to 1 MiB and rendered images to 1024 pixels per side (the normal cursor path retains its 256-pixel supersampling cap). Missing or failed images use Xcursor. If the SVG helper fails or times out, cached images remain usable; uncached images and failed animation frames fall back to Xcursor until a successful `config-reload`. Reloading retries even if the settings have not changed. Linux pidfd support is required for the helper; unavailable support also falls back to Xcursor. See the [implementation record](../design/cursor-image-effects.md#svg-worker-isolation) for validation and remaining work.
 
 ### Using an existing SVG theme
 

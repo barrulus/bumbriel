@@ -10,12 +10,13 @@
 #include <vector>
 
 struct wlr_buffer;
-struct _RsvgHandle;
 
 namespace umbriel {
 
+  class SvgCursorWorker;
+
   struct SvgCursorSource {
-    std::shared_ptr<_RsvgHandle> handle;
+    std::shared_ptr<const std::string> data;
     double width = 0;
     double height = 0;
     double nominalSize = 0;
@@ -35,6 +36,7 @@ namespace umbriel {
     SvgCursorTheme& operator=(const SvgCursorTheme&) = delete;
 
     bool valid() const { return m_loaded; }
+    bool failed() const;
 
     struct Image {
       wlr_buffer* buffer = nullptr;
@@ -100,6 +102,7 @@ namespace umbriel {
     Image*
     cachedRender(const SvgCursorSource& svg, const std::string& name, int frame, int pixelWidth, int pixelHeight);
 
+    std::unique_ptr<SvgCursorWorker> m_worker;
     bool m_loaded = false;
     std::unordered_map<std::string, Definition> m_definitions;
     std::unordered_map<std::string, std::unordered_map<RenderKey, Image, RenderKeyHash>> m_cache;

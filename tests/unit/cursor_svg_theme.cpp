@@ -1,16 +1,25 @@
 #include "check.h"
+#include "core/process.h"
 #include "input/cursor_svg.h"
+#include "input/cursor_svg_worker.h"
 
 extern "C" {
 #include <wlr/types/wlr_buffer.h>
 }
 
+#include <chrono>
+#include <csignal>
 #include <cstdint>
 #include <cstdlib>
+#include <cstring>
+#include <fcntl.h>
 #include <filesystem>
 #include <fstream>
+#include <set>
 #include <stdexcept>
 #include <string>
+#include <sys/wait.h>
+#include <unistd.h>
 
 namespace {
 
@@ -48,7 +57,150 @@ namespace {
 
   int alphaAt(wlr_buffer* buffer, int x, int y) { return static_cast<int>(pixelAt(buffer, x, y) >> 24); }
 
+  std::set<int> children() {
+    std::ifstream in("/proc/self/task/" + std::to_string(getpid()) + "/children");
+    std::set<int> result;
+    int pid = 0;
+    while (in >> pid) {
+      result.insert(pid);
+    }
+    return result;
+  }
+
+  int newChild(const std::set<int>& before) {
+    const auto after = children();
+    std::vector<int> added;
+    for (const int pid : after) {
+      if (!before.contains(pid)) {
+        added.push_back(pid);
+      }
+    }
+    CHECK_EQ(added.size(), 1U);
+    return added.size() == 1 ? added.front() : -1;
+  }
+
+  size_t threads() {
+    size_t count = 0;
+    for ([[maybe_unused]] const auto& entry : std::filesystem::directory_iterator("/proc/self/task")) {
+      ++count;
+    }
+    return count;
+  }
+
 } // namespace
+
+// Keep this first: a direct librsvg render would otherwise leave its pool alive
+// before the baseline count, masking the regression in subsequent cases.
+UMBRIEL_TEST(cursorSvgFilteredRenderingKeepsThreadsOutOfCompositor) {
+  const auto dir = makeThemeDir("worker-isolation");
+  writeFile(dir / "theme.toml", "[theme]\nhotspot_x = 0\nhotspot_y = 0\n");
+  writeFile(dir / "left_ptr.svg", R"svg(
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+      <defs><filter id="blur"><feGaussianBlur stdDeviation="2"/></filter></defs>
+      <rect x="6" y="6" width="12" height="12" fill="red" filter="url(#blur)"/>
+    </svg>)svg");
+  const auto beforeChildren = children();
+  const auto beforeThreads = threads();
+  // Deliberately omit CLOEXEC: the worker must close compositor descriptors,
+  // rather than relying only on each caller remembering that flag.
+  const auto sentinel = dir / "parent-only";
+  const int descriptor = open(sentinel.c_str(), O_CREAT | O_RDWR, 0600);
+  CHECK(descriptor >= 0);
+  int child = -1;
+  {
+    umbriel::SvgCursorTheme theme(dir.string());
+    const auto* image = theme.image("left_ptr", 24);
+    CHECK(image != nullptr);
+    if (image != nullptr) {
+      CHECK(alphaAt(image->buffer, 48, 48) > 200);
+      CHECK(alphaAt(image->buffer, 20, 48) > 0);
+    }
+    child = newChild(beforeChildren);
+    if (child > 0) {
+      for (const auto& fd : std::filesystem::directory_iterator("/proc/" + std::to_string(child) + "/fd")) {
+        std::error_code error;
+        CHECK(std::filesystem::read_symlink(fd.path(), error) != sentinel);
+      }
+    }
+    CHECK_EQ(threads(), beforeThreads);
+    // Exercise the same spawn helper used elsewhere with a global reaper active.
+    CHECK(umbriel::runShellCommand("true"));
+  }
+  if (child > 0) {
+    CHECK(!children().contains(child));
+  }
+  CHECK_EQ(threads(), beforeThreads);
+  if (descriptor >= 0) {
+    close(descriptor);
+  }
+  std::filesystem::remove_all(dir);
+}
+
+UMBRIEL_TEST(cursorSvgWorkerTimeoutIsBoundedAndDoesNotRetryUntilReload) {
+  const auto before = children();
+  umbriel::SvgCursorWorker worker;
+  CHECK(worker.request(kFrameSvg, false).has_value());
+  const int child = newChild(before);
+  if (child <= 0) {
+    return;
+  }
+  CHECK_EQ(kill(child, SIGSTOP), 0);
+  int status = 0;
+  CHECK_EQ(waitpid(child, &status, WUNTRACED), child);
+  CHECK(WIFSTOPPED(status));
+  const auto started = std::chrono::steady_clock::now();
+  CHECK(!worker.request(kFrameSvg, false, 96, 96));
+  const auto elapsed = std::chrono::steady_clock::now() - started;
+  CHECK(elapsed >= std::chrono::seconds(1));
+  CHECK(elapsed < std::chrono::seconds(4));
+  CHECK(!children().contains(child));
+  const auto retry = std::chrono::steady_clock::now();
+  CHECK(!worker.request(kFrameSvg, false, 96, 96));
+  CHECK(std::chrono::steady_clock::now() - retry < std::chrono::milliseconds(500));
+  umbriel::SvgCursorWorker replacement;
+  CHECK(replacement.request(kFrameSvg, false, 96, 96).has_value());
+}
+
+UMBRIEL_TEST(cursorSvgWorkerCrashPreservesCachedPixelsAndReloadRecovers) {
+  const auto dir = makeThemeDir("worker-crash");
+  writeFile(dir / "theme.toml", "[theme]\nhotspot_x = 0\nhotspot_y = 0\n");
+  writeFile(dir / "left_ptr.svg", kFrameSvg);
+  const auto before = children();
+  umbriel::SvgCursorTheme theme(dir.string());
+  const auto* cached = theme.image("left_ptr", 24);
+  CHECK(cached != nullptr);
+  const int child = newChild(before);
+  if (child > 0 && cached != nullptr) {
+    CHECK_EQ(kill(child, SIGKILL), 0);
+    CHECK(!theme.image("left_ptr", 30));
+    CHECK_EQ(theme.image("left_ptr", 24), cached);
+    CHECK_EQ(pixelAt(cached->buffer, 48, 48), 0xff000000U);
+    umbriel::SvgCursorTheme reloaded(dir.string());
+    CHECK(reloaded.image("left_ptr", 30) != nullptr);
+  }
+  std::filesystem::remove_all(dir);
+}
+
+UMBRIEL_TEST(cursorSvgWorkerRejectsBadRequestsAndContinuesAfterInvalidSvg) {
+  umbriel::SvgCursorWorker worker;
+  CHECK(!worker.request("not an SVG", false));
+  CHECK(!worker.request(std::string(umbriel::SvgCursorWorker::kMaxSourceBytes + 1, 'x'), false));
+  CHECK(!worker.request(kFrameSvg, false, -1, 24));
+  CHECK(!worker.request(kFrameSvg, false, 0, 24));
+  CHECK(!worker.request(kFrameSvg, false, 1025, 24));
+  CHECK(!worker.request(kFrameSvg, false, 24, 1025));
+  const auto image = worker.request(kFrameSvg, false, 1024, 2);
+  CHECK(image.has_value());
+  if (image) {
+    CHECK_EQ(image->pixels.size(), 1024U * 2 * 4);
+  }
+  const auto dir = makeThemeDir("worker-source-limit");
+  writeFile(dir / "left_ptr.svg", std::string(umbriel::SvgCursorWorker::kMaxSourceBytes + 1, 'x'));
+  writeFile(dir / "theme.toml", "[theme]\nhotspot_x = 0\nhotspot_y = 0\n");
+  umbriel::SvgCursorTheme theme(dir.string());
+  CHECK(theme.image("left_ptr", 24) == nullptr);
+  std::filesystem::remove_all(dir);
+}
 
 UMBRIEL_TEST(cursorSvgThemeUnionsClipShapesAndIntersectsNestedClips) {
   const auto dir = makeThemeDir("clip-union");
@@ -561,4 +713,10 @@ UMBRIEL_TEST(cursorSvgThemeScalableNominalSizeAndFrameHotspots) {
   std::filesystem::remove_all(dir);
 }
 
-int main() { return RUN_TESTS(); }
+int main(int argc, char** argv) {
+  if (argc == 2 && std::strcmp(argv[1], "--cursor-svg-worker") == 0) {
+    return umbriel::runSvgCursorWorker();
+  }
+  umbriel::installChildReaper();
+  return RUN_TESTS();
+}

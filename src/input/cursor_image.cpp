@@ -343,6 +343,7 @@ namespace umbriel {
         self->m_svgTheme->imageFrame(self->m_svgAnimName, self->m_xcursorSize, self->m_svgAnimFrame);
     if (next == nullptr) {
       self->stopSvgAnimation();
+      wlr_cursor_set_xcursor(self->m_cursor, self->m_xcursorManager, self->m_activeXcursorName.c_str());
       return 0;
     }
     wlr_cursor_set_buffer(self->m_cursor, next->buffer, next->hotspotX, next->hotspotY, next->scale);

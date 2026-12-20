@@ -1,21 +1,19 @@
 #include "input/cursor_svg.h"
 
-// clang-format off
-#include <cairo.h>
-#include <librsvg/rsvg.h>
-// clang-format on
-
 #include "core/log.h"
+#include "input/cursor_svg_worker.h"
 #include "scene/cairo_buffer.h"
 
 #include <algorithm>
+#include <array>
+#include <cairo.h>
 #include <cmath>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <limits>
 #include <nlohmann/json.hpp>
 #include <optional>
-#include <sstream>
 #include <string>
 #include <toml++/toml.hpp>
 #include <utility>
@@ -35,50 +33,38 @@ namespace umbriel {
     // Delay applied to frames without an explicit `delays` entry in theme.toml.
     constexpr int kDefaultFrameDelayMs = 100;
 
-    std::optional<SvgCursorSource> loadSvg(const std::filesystem::path& file, bool scalable = false) {
+    std::optional<SvgCursorSource>
+    loadSvg(SvgCursorWorker& worker, const std::filesystem::path& file, bool scalable = false) {
+      std::error_code ec;
+      if (!std::filesystem::is_regular_file(file, ec)) {
+        kLog.warn("cursor SVG '{}' is not a regular file", file.string());
+        return std::nullopt;
+      }
       std::ifstream in(file, std::ios::binary);
       if (!in) {
         kLog.warn("cannot open cursor SVG '{}'", file.string());
         return std::nullopt;
       }
-      std::ostringstream contents;
-      contents << in.rdbuf();
-      if (in.bad()) {
-        kLog.warn("cannot read cursor SVG '{}'", file.string());
+      std::string data;
+      std::array<char, 16384> chunk;
+      while (in && data.size() <= SvgCursorWorker::kMaxSourceBytes) {
+        const size_t count = std::min(chunk.size(), SvgCursorWorker::kMaxSourceBytes + 1 - data.size());
+        in.read(chunk.data(), static_cast<std::streamsize>(count));
+        data.append(chunk.data(), static_cast<size_t>(in.gcount()));
+      }
+      if (in.bad() || data.size() > SvgCursorWorker::kMaxSourceBytes) {
+        kLog.warn("cannot read cursor SVG '{}' within the source size limit", file.string());
         return std::nullopt;
       }
-      const std::string data = contents.str();
-      GError* error = nullptr;
-      RsvgHandle* raw = rsvg_handle_new_from_data(reinterpret_cast<const guint8*>(data.data()), data.size(), &error);
-      if (raw == nullptr) {
-        kLog.warn(
-            "cannot parse cursor SVG '{}': {}", file.string(), error != nullptr ? error->message : "unknown error"
-        );
-        if (error != nullptr) {
-          g_error_free(error);
-        }
+      auto result = worker.request(data, scalable);
+      if (!result) {
+        kLog.warn("cannot parse cursor SVG '{}'", file.string());
         return std::nullopt;
       }
       SvgCursorSource svg;
-      svg.handle = std::shared_ptr<RsvgHandle>(raw, [](RsvgHandle* handle) { g_object_unref(handle); });
-      rsvg_handle_set_dpi(raw, 96);
-      gboolean hasViewBox = false;
-      RsvgRectangle viewBox{};
-      rsvg_handle_get_intrinsic_dimensions(raw, nullptr, nullptr, nullptr, nullptr, &hasViewBox, &viewBox);
-      // Scalable theme metadata describes the SVG canvas, not its viewBox.
-      if (!scalable || !rsvg_handle_get_intrinsic_size_in_pixels(raw, &svg.width, &svg.height)) {
-        if (hasViewBox) {
-          svg.width = viewBox.width;
-          svg.height = viewBox.height;
-        } else if (!rsvg_handle_get_intrinsic_size_in_pixels(raw, &svg.width, &svg.height)) {
-          kLog.warn("cursor SVG '{}' has no usable dimensions", file.string());
-          return std::nullopt;
-        }
-      }
-      if (!std::isfinite(svg.width) || !std::isfinite(svg.height) || svg.width <= 0 || svg.height <= 0) {
-        kLog.warn("cursor SVG '{}' has invalid dimensions", file.string());
-        return std::nullopt;
-      }
+      svg.data = std::make_shared<const std::string>(std::move(data));
+      svg.width = result->width;
+      svg.height = result->height;
       return svg;
     }
 
@@ -119,8 +105,8 @@ namespace umbriel {
     // Loads the `frames`/`delays` arrays of a [cursor.<name>] table. Frame
     // paths are relative to the theme directory and must stay inside it.
     bool loadFrames(
-        const toml::table& entry, const std::filesystem::path& themeDir, std::vector<SvgCursorSource>& frames,
-        std::vector<int>& delays
+        SvgCursorWorker& worker, const toml::table& entry, const std::filesystem::path& themeDir,
+        std::vector<SvgCursorSource>& frames, std::vector<int>& delays
     ) {
       const toml::node* framesNode = entry.get("frames");
       const auto* framesArray = framesNode != nullptr ? framesNode->as_array() : nullptr;
@@ -142,7 +128,7 @@ namespace umbriel {
           kLog.warn("ignoring missing cursor frame '{}'", file.string());
           return false;
         }
-        auto parsed = loadSvg(file);
+        auto parsed = loadSvg(worker, file);
         if (!parsed) {
           kLog.warn("ignoring unparseable cursor frame '{}'", file.string());
           return false;
@@ -161,33 +147,28 @@ namespace umbriel {
       return true;
     }
 
-    wlr_buffer* renderSvg(const SvgCursorSource& svg, int pixelWidth, int pixelHeight) {
+    wlr_buffer* renderSvg(SvgCursorWorker& worker, const SvgCursorSource& svg, int pixelWidth, int pixelHeight) {
+      auto result = worker.request(*svg.data, false, pixelWidth, pixelHeight);
+      if (!result) {
+        return nullptr;
+      }
       cairo_surface_t* surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, pixelWidth, pixelHeight);
       if (cairo_surface_status(surface) != CAIRO_STATUS_SUCCESS) {
-        kLog.warn("cannot create SVG cursor surface: {}", cairo_status_to_string(cairo_surface_status(surface)));
         cairo_surface_destroy(surface);
         return nullptr;
       }
-      cairo_t* cr = cairo_create(surface);
-      const RsvgRectangle viewport{0, 0, static_cast<double>(pixelWidth), static_cast<double>(pixelHeight)};
-      GError* error = nullptr;
-      const bool rendered = rsvg_handle_render_document(svg.handle.get(), cr, &viewport, &error);
-      const cairo_status_t status = cairo_status(cr);
-      cairo_destroy(cr);
-      if (!rendered || status != CAIRO_STATUS_SUCCESS) {
-        kLog.warn("cannot render SVG cursor: {}", error != nullptr ? error->message : cairo_status_to_string(status));
-        if (error != nullptr) {
-          g_error_free(error);
-        }
-        cairo_surface_destroy(surface);
-        return nullptr;
+      unsigned char* pixels = cairo_image_surface_get_data(surface);
+      const int stride = cairo_image_surface_get_stride(surface);
+      for (int y = 0; y < pixelHeight; ++y) {
+        std::memcpy(pixels + y * stride, result->pixels.data() + y * pixelWidth * 4, pixelWidth * 4);
       }
+      cairo_surface_mark_dirty(surface);
       return createCairoBuffer(surface);
     }
 
   } // namespace
 
-  SvgCursorTheme::SvgCursorTheme(std::string_view directory) {
+  SvgCursorTheme::SvgCursorTheme(std::string_view directory) : m_worker(std::make_unique<SvgCursorWorker>()) {
     const std::filesystem::path dir{directory};
     std::error_code ec;
     if (!std::filesystem::is_directory(dir, ec)) {
@@ -212,7 +193,7 @@ namespace umbriel {
         if (!entry.is_regular_file(ec) || entry.path().extension() != ".svg") {
           continue;
         }
-        auto parsed = loadSvg(entry.path());
+        auto parsed = loadSvg(*m_worker, entry.path());
         if (!parsed) {
           kLog.warn("ignoring unparseable cursor SVG '{}'", entry.path().string());
           continue;
@@ -245,6 +226,8 @@ namespace umbriel {
       }
     }
   }
+
+  bool SvgCursorTheme::failed() const { return m_worker->failed(); }
 
   void SvgCursorTheme::loadScalableTheme(const std::filesystem::path& dir) {
     std::error_code ec;
@@ -286,7 +269,7 @@ namespace umbriel {
           ok = false;
           break;
         }
-        auto parsed = loadSvg(file, true);
+        auto parsed = loadSvg(*m_worker, file, true);
         if (!parsed) {
           kLog.warn("ignoring unparseable scalable cursor frame '{}'", file.string());
           ok = false;
@@ -391,7 +374,7 @@ namespace umbriel {
         // Animated cursors may exist only in theme.toml (no <name>.svg).
         std::vector<SvgCursorSource> frames;
         std::vector<int> delays;
-        if (!loadFrames(*entry, themeDir, frames, delays)) {
+        if (!loadFrames(*m_worker, *entry, themeDir, frames, delays)) {
           kLog.warn("ignoring invalid frames for cursor '{}' in {}", name, path.string());
           continue;
         }
@@ -450,7 +433,7 @@ namespace umbriel {
     const RenderKey key{frame, pixelWidth, pixelHeight};
     auto it = sizes.find(key);
     if (it == sizes.end()) {
-      wlr_buffer* buffer = renderSvg(svg, pixelWidth, pixelHeight);
+      wlr_buffer* buffer = renderSvg(*m_worker, svg, pixelWidth, pixelHeight);
       if (buffer == nullptr) {
         return nullptr;
       }

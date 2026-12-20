@@ -202,6 +202,7 @@ namespace umbriel {
     void attachInputDevice(wlr_input_device* device);
     void forgetAbsoluteDevice(const wlr_input_device* device);
     void applyConfig();
+    void retryFailedTheme();
     // Recheck a stationary drag when its workspace layout or drop-zone policy changes.
     void refreshDropZonePreview();
     // Discard partial notches when compositor-owned wheel input changes context.

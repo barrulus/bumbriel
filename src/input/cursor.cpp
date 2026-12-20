@@ -240,13 +240,22 @@ namespace umbriel {
   }
   void Cursor::handleDataDragEnded() { cancelDataDragEdgeScroll(); }
 
+  void Cursor::retryFailedTheme() {
+    if (m_svgTheme != nullptr && m_svgTheme->failed()) {
+      applyConfig();
+    }
+  }
+
   void Cursor::applyConfig() {
     const Config::Input::Cursor& configured = config().input.cursor;
     updateHideTimer();
     cancelHotCorner();
     updateHotCorner();
     const bool svgBackend = configured.backend == CursorBackend::Svg && !configured.theme.empty();
-    if (configured.theme == m_xcursorTheme && configured.size == m_xcursorSize && svgBackend == m_cursorSvgBackend) {
+    if (configured.theme == m_xcursorTheme
+        && configured.size == m_xcursorSize
+        && svgBackend == m_cursorSvgBackend
+        && (m_svgTheme == nullptr || !m_svgTheme->failed())) {
       return;
     }
 
