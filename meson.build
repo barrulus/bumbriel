@@ -103,7 +103,9 @@ if cpp.get_define('WLR_HAS_XWAYLAND', prefix: '#include <wlr/config.h>', depende
 endif
 
 # jemalloc keeps a long-running compositor's heap compact: fewer arenas and fast page decay bound RSS. It interposes malloc only on glibc, so other libc builds
-# skip it (auto) or fail (enabled).
+# skip it (auto) or fail (enabled). ASan must own both allocation and sized-free
+# entry points; linking jemalloc can route GLib frees to a different allocator.
+address_sanitized = get_option('b_sanitize').contains('address')
 jemalloc_option = get_option('jemalloc')
 is_glibc = cpp.get_define('__GLIBC__', prefix: '#include <features.h>') != ''
 jemalloc_deps = []
@@ -112,8 +114,11 @@ jemalloc_cpp_args = []
 if jemalloc_option.enabled() and not is_glibc
   error('jemalloc support requires glibc')
 endif
+if jemalloc_option.enabled() and address_sanitized
+  error('jemalloc is incompatible with AddressSanitizer; use -Djemalloc=auto or -Djemalloc=disabled')
+endif
 
-if is_glibc
+if is_glibc and not address_sanitized
   jemalloc_dep = dependency('jemalloc', required: jemalloc_option)
   if jemalloc_dep.found()
     jemalloc_deps += [jemalloc_dep]

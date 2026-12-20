@@ -348,7 +348,7 @@ Leak detection is off because Mesa leaks its EGL display setup on every renderer
 
 Reports go to stderr, which for `just run asan` is the parent terminal. Where stderr is not readable, as in a session started by a display manager, redirect them: `ASAN_OPTIONS=log_path=/var/tmp/umbriel-asan just run asan` writes `/var/tmp/umbriel-asan.<pid>` instead.
 
-An ASan build still links `jemalloc` when it is installed, since `-Djemalloc` is independent of `b_sanitize`, but `libasan` precedes it in the link order and services every allocation. The `jemalloc: narenas=...` startup record in an ASan build therefore describes an allocator nothing uses; configure with `-Djemalloc=disabled` to drop it.
+ASan builds omit `jemalloc` when `-Djemalloc=auto`; explicitly enabling it with AddressSanitizer is rejected. Allocation and sized-free entry points must use the same allocator. With the pinned GLib and jemalloc, linking both can send a GLib sized free to jemalloc for memory allocated by ASan and crash before `main`.
 
 ### Profiling
 
