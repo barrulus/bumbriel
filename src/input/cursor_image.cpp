@@ -288,9 +288,9 @@ namespace umbriel {
       return;
     }
     if (!m_cursorHidden) {
-      const SvgCursorTheme::Image* image = m_svgTheme != nullptr ? m_svgTheme->image(name, m_xcursorSize) : nullptr;
-      if (image != nullptr) {
-        wlr_cursor_set_buffer(m_cursor, image->buffer, image->hotspotX, image->hotspotY, image->scale);
+      const auto image = m_svgTheme != nullptr ? m_svgTheme->image(name, m_xcursorSize) : std::nullopt;
+      if (image) {
+        wlr_cursor_set_buffer(m_cursor, image->buffer.get(), image->hotspotX, image->hotspotY, image->scale);
         if (image->frameCount > 1) {
           startSvgAnimation(name, image->frameDelayMs);
         } else {
@@ -332,21 +332,19 @@ namespace umbriel {
       self->stopSvgAnimation();
       return 0;
     }
-    const SvgCursorTheme::Image* image =
-        self->m_svgTheme->imageFrame(self->m_svgAnimName, self->m_xcursorSize, self->m_svgAnimFrame);
-    if (image == nullptr || image->frameCount <= 1) {
+    const auto image = self->m_svgTheme->imageFrame(self->m_svgAnimName, self->m_xcursorSize, self->m_svgAnimFrame);
+    if (!image || image->frameCount <= 1) {
       self->stopSvgAnimation();
       return 0;
     }
     self->m_svgAnimFrame = (self->m_svgAnimFrame + 1) % image->frameCount;
-    const SvgCursorTheme::Image* next =
-        self->m_svgTheme->imageFrame(self->m_svgAnimName, self->m_xcursorSize, self->m_svgAnimFrame);
-    if (next == nullptr) {
+    const auto next = self->m_svgTheme->imageFrame(self->m_svgAnimName, self->m_xcursorSize, self->m_svgAnimFrame);
+    if (!next) {
       self->stopSvgAnimation();
       wlr_cursor_set_xcursor(self->m_cursor, self->m_xcursorManager, self->m_activeXcursorName.c_str());
       return 0;
     }
-    wlr_cursor_set_buffer(self->m_cursor, next->buffer, next->hotspotX, next->hotspotY, next->scale);
+    wlr_cursor_set_buffer(self->m_cursor, next->buffer.get(), next->hotspotX, next->hotspotY, next->scale);
     wl_event_source_timer_update(self->m_svgAnimTimer, next->frameDelayMs > 0 ? next->frameDelayMs : 100);
     return 0;
   }

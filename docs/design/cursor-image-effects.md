@@ -331,4 +331,48 @@ Validation on the pinned environment:
 
 No new harness or production test-only API was introduced. The worker entry point is the same production path used by both the compositor and its loader tests. Mathew-D's attributed import remains a separate commit.
 
-Remaining gates include metadata/frame/aggregate cache limits, helper memory and cold-miss latency, broader animated ownership/hide/scale coverage, native cursor-plane validation and an extracted clean-upstream run. Exchanges remain synchronous: a bad cache miss can delay the event loop until the deadline, so isolation alone is not evidence of acceptable latency for large real themes. The native hardware-plane path has not been manually validated by these headless checks.
+The next change addresses metadata/frame/aggregate cache limits and measures helper memory and latency, as recorded below. Exchanges remain synchronous: a bad cache miss can delay the event loop until the deadline, so isolation alone is not evidence of acceptable latency for large real themes. The native hardware-plane path has not been manually validated by these headless checks.
+
+## SVG resource budgets and latency
+
+The resource-budget change remains separate from Mathew-D's import and the worker-isolation commit. Theme loading rejects the whole provider on a budget violation, clears partially loaded definitions, and permits recovery after repairing the files and reloading unchanged settings. Individual malformed images retain their existing per-image fallback behavior.
+
+| Resource      | Limit and behavior                                                                                            |
+| ------------- | ------------------------------------------------------------------------------------------------------------- |
+| Metadata      | 256 KiB per file, 4 MiB cumulative input, JSON nesting depth 64                                               |
+| Definitions   | 512 names, 256 frames per cursor, 4096 cumulative frame references including aliases and replaced definitions |
+| Traversal     | 4096 scanned directory entries and 4096 uncached source-file attempts                                         |
+| SVG sources   | Existing 1 MiB individual limit; 16 MiB aggregate string capacity, also charged for failed parses             |
+| Theme loading | One two-second deadline shared by startup and all parse exchanges, checked between filesystem operations      |
+| Raster cache  | Least-recently-used eviction at 256 entries or 16 MiB of pixel storage                                        |
+| Helper        | Two Rayon workers; 1 GiB address-space soft/hard limit, preserving any stricter inherited limit               |
+
+Canonical source paths share immutable bytes across symlink aliases and repeated frames, with separate intrinsic-geometry modes for flat and scalable layouts. Rasters share storage by source identity and pixel dimensions. The image API returns values retaining buffer ownership, so eviction or theme destruction cannot invalidate a retained image; hotspot, scale and animation metadata stay specific to each request. Failed renders do not evict usable cached images.
+
+The raster budget covers cache-owned pixel storage, not total compositor RSS: buffers retained by consumers and transient rendering allocations can outlive or exceed cache ownership. The helper limit covers virtual address space, not just resident memory. AddressSanitizer builds omit that limit because their shadow mapping requires much more address space; source, metadata, cache, thread and deadline limits remain active. Blocking filesystem operations are not interrupted by the load deadline. Each render still uses a synchronous exchange with a two-second maximum deadline and up to 100 ms of teardown waiting.
+
+### Installed-theme measurements
+
+The installed Adwair theme supplies 91 names, 686 frame references, a largest animation of 120 frames, and 275 unique physical SVG files. Its unique SVG contents total 342793 bytes and metadata reads total 67746 bytes. A local probe constructs five fresh providers, requests every frame at logical size 24, then requests `default` 1000 times per run. Measurements use the pinned debug environment on this machine, with warm filesystem caches; they are not disk-cold or native presentation measurements.
+
+| Measurement                                 | Worker-isolation baseline | Resource budgets and source sharing |
+| ------------------------------------------- | ------------------------- | ----------------------------------- |
+| Fresh-provider load, range across five runs | 221–327 ms                | 35–45 ms                            |
+| All-frame request p95, range across runs    | 1.66–1.76 ms              | 1.45–1.61 ms                        |
+| Slowest individual frame request            | 4.81 ms                   | 3.59 ms                             |
+| Mean repeated-default request time          | 0.29–0.49 µs              | 0.27–0.48 µs                        |
+| Helper threads after rendering              | 25                        | 3                                   |
+| Helper virtual address space                | About 1.53 GiB            | About 175 MiB                       |
+| Helper resident memory                      | About 22 MiB              | About 21 MiB                        |
+
+All 686 frame requests succeeded in every run, before and after the change. The frame-request distribution includes alias cache hits and, in the new implementation, eviction; it does not isolate cold rasterization. Lower virtual address space reflects fewer worker stacks/allocator arenas and must not be presented as an equivalent reduction in resident memory. The temporary measurement driver and build script are `/tmp/cursor-budget-probe.cpp` and `/tmp/build-cursor-budget-probe.py`.
+
+### Resource-budget validation
+
+- **205/205 Meson targets passed, zero skips**, including all 29 SVG cases. New assertions cover byte/entry eviction, least-recently-used ordering, alias sharing, image lifetime after theme destruction, immutable per-request metadata, individual/aggregate metadata limits, source/name/frame/directory limits, helper thread/address-space bounds, and a shorter caller deadline.
+- **15/15 focused compositor checks passed** in 12.14 seconds. The existing SVG check now also rejects an oversized theme, repairs its files, and verifies recovery after an unchanged config reload. Existing capture, animation, client ownership, Xwayland and fallback checks remain passing.
+- Targeted clang-tidy passed for the changed loader, worker, image consumers and SVG tests.
+- **29/29 SVG cases passed under AddressSanitizer**, with the repository's leak-detection setting disabled. This caught and fixed three test comparisons that retained references into temporary image values. The helper address-space cap is intentionally omitted in this build, as described above.
+- Negative controls separately disabled cache eviction, raised the source budget, ignored caller deadlines, and removed the JSON nesting bound. The corresponding tests failed in each case; all temporary mutations were reverted and the restored suite passed.
+
+The next responsiveness gate is asynchronous loading/rendering with stale-result rejection, bounded pending work, and fallback while a result is pending. Broader animated ownership/hide/scale coverage, native cursor-plane validation, and an extracted clean-upstream run remain required before an upstream-ready feature PR. Shader motion history remains independent of SVG image loading and is unchanged here.

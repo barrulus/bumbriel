@@ -1,5 +1,6 @@
 #pragma once
 
+#include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <memory>
@@ -39,7 +40,8 @@ namespace umbriel {
     bool failed() const;
 
     struct Image {
-      wlr_buffer* buffer = nullptr;
+      // Retains the producer reference across cache eviction and theme reload.
+      std::shared_ptr<wlr_buffer> buffer;
       // Hotspot in logical cursor units, the space wlr_cursor_set_buffer
       // expects before it applies each output's scale.
       int32_t hotspotX = 0;
@@ -56,13 +58,13 @@ namespace umbriel {
       int frameDelayMs = 0;
     };
 
-    // Returns a cached rendered image, or nullptr when the theme lacks the
+    // Returns an owned image value, or nullopt when the theme lacks the
     // cursor, its hotspot metadata, or its SVG fails to parse.
-    const Image* image(std::string_view name, int logicalSize);
+    std::optional<Image> image(std::string_view name, int logicalSize);
 
     // Same as image() but for a specific animation frame; out-of-range frames
-    // clamp to the first. Static cursors ignore `frame`.
-    const Image* imageFrame(std::string_view name, int logicalSize, int frame);
+    // clamp to the nearest valid frame. Static cursors ignore `frame`.
+    std::optional<Image> imageFrame(std::string_view name, int logicalSize, int frame);
 
     // Renders at the requested logical size for consumers that take a raw
     // buffer with no scale parameter (Xwayland's default cursor).
@@ -81,7 +83,7 @@ namespace umbriel {
     };
 
     struct RenderKey {
-      int frame = 0;
+      const std::string* source = nullptr;
       int width = 0;
       int height = 0;
       bool operator==(const RenderKey&) const = default;
@@ -89,23 +91,43 @@ namespace umbriel {
 
     struct RenderKeyHash {
       size_t operator()(const RenderKey& key) const {
-        return (static_cast<size_t>(key.frame) * 2654435761U)
+        return std::hash<const std::string*>{}(key.source)
             ^ (static_cast<size_t>(key.width) * 73856093U)
             ^ static_cast<size_t>(key.height);
       }
+    };
+
+    struct CachedImage {
+      Image image;
+      size_t bytes = 0;
+      uint64_t lastUse = 0;
     };
 
     static const SvgCursorSource* frameSvg(const Definition& definition, int frame);
     void loadThemeToml(const std::filesystem::path& path);
     void loadScalableTheme(const std::filesystem::path& dir);
     const Definition* definitionFor(std::string_view name, double& hotspotX, double& hotspotY) const;
-    Image*
-    cachedRender(const SvgCursorSource& svg, const std::string& name, int frame, int pixelWidth, int pixelHeight);
+    std::optional<Image> cachedRender(const SvgCursorSource& svg, int pixelWidth, int pixelHeight);
+    std::optional<SvgCursorSource> loadSource(const std::filesystem::path& path, bool scalable = false);
+    std::optional<std::string> loadMetadata(const std::filesystem::path& path);
+    void addDefinition(const std::string& name, Definition definition);
+    void accountFrames(size_t count);
+    void checkLoadTime() const;
 
     std::unique_ptr<SvgCursorWorker> m_worker;
     bool m_loaded = false;
+    bool m_limitExceeded = false;
     std::unordered_map<std::string, Definition> m_definitions;
-    std::unordered_map<std::string, std::unordered_map<RenderKey, Image, RenderKeyHash>> m_cache;
+    std::unordered_map<RenderKey, CachedImage, RenderKeyHash> m_cache;
+    std::unordered_map<std::string, SvgCursorSource> m_sources;
+    size_t m_sourceBytes = 0;
+    size_t m_sourceFiles = 0;
+    size_t m_metadataBytes = 0;
+    size_t m_directoryEntries = 0;
+    size_t m_frameReferences = 0;
+    size_t m_cacheBytes = 0;
+    uint64_t m_cacheClock = 0;
+    std::chrono::steady_clock::time_point m_loadDeadline;
     double m_defaultHotspotX = 0;
     double m_defaultHotspotY = 0;
     bool m_hasDefaultHotspot = false;

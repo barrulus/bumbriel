@@ -183,7 +183,7 @@ namespace umbriel {
     if (m_wlr != nullptr && svgTheme != nullptr) {
       const auto image = svgTheme->xwaylandImage("default", config().input.cursor.size);
       if (image.has_value() && image->buffer != nullptr) {
-        wlr_xwayland_set_cursor(m_wlr, image->buffer, image->hotspotX, image->hotspotY);
+        wlr_xwayland_set_cursor(m_wlr, image->buffer.get(), image->hotspotX, image->hotspotY);
         publishXsettings();
         return;
       }

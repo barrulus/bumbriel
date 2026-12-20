@@ -1,6 +1,7 @@
 #include "input/cursor_svg.h"
 
 #include "core/log.h"
+#include "input/cursor_svg_limits.h"
 #include "input/cursor_svg_worker.h"
 #include "scene/cairo_buffer.h"
 
@@ -14,6 +15,7 @@
 #include <limits>
 #include <nlohmann/json.hpp>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <toml++/toml.hpp>
 #include <utility>
@@ -33,39 +35,41 @@ namespace umbriel {
     // Delay applied to frames without an explicit `delays` entry in theme.toml.
     constexpr int kDefaultFrameDelayMs = 100;
 
-    std::optional<SvgCursorSource>
-    loadSvg(SvgCursorWorker& worker, const std::filesystem::path& file, bool scalable = false) {
+    class ThemeLimit final : public std::runtime_error {
+    public:
+      using std::runtime_error::runtime_error;
+    };
+
+    void consume(size_t& used, size_t amount, size_t limit, const char* label) {
+      if (amount > limit - used) {
+        throw ThemeLimit(label);
+      }
+      used += amount;
+    }
+
+    std::optional<std::string> readFile(const std::filesystem::path& file, size_t limit) {
       std::error_code ec;
       if (!std::filesystem::is_regular_file(file, ec)) {
-        kLog.warn("cursor SVG '{}' is not a regular file", file.string());
         return std::nullopt;
       }
       std::ifstream in(file, std::ios::binary);
       if (!in) {
-        kLog.warn("cannot open cursor SVG '{}'", file.string());
         return std::nullopt;
       }
       std::string data;
       std::array<char, 16384> chunk;
-      while (in && data.size() <= SvgCursorWorker::kMaxSourceBytes) {
-        const size_t count = std::min(chunk.size(), SvgCursorWorker::kMaxSourceBytes + 1 - data.size());
+      while (in && data.size() <= limit) {
+        const size_t count = std::min(chunk.size(), limit + 1 - data.size());
         in.read(chunk.data(), static_cast<std::streamsize>(count));
         data.append(chunk.data(), static_cast<size_t>(in.gcount()));
       }
-      if (in.bad() || data.size() > SvgCursorWorker::kMaxSourceBytes) {
-        kLog.warn("cannot read cursor SVG '{}' within the source size limit", file.string());
+      if (data.size() > limit) {
+        throw ThemeLimit("individual source/metadata file size");
+      }
+      if (in.bad()) {
         return std::nullopt;
       }
-      auto result = worker.request(data, scalable);
-      if (!result) {
-        kLog.warn("cannot parse cursor SVG '{}'", file.string());
-        return std::nullopt;
-      }
-      SvgCursorSource svg;
-      svg.data = std::make_shared<const std::string>(std::move(data));
-      svg.width = result->width;
-      svg.height = result->height;
-      return svg;
+      return data;
     }
 
     std::optional<std::pair<double, double>> logicalDimensions(const SvgCursorSource& svg, int size) {
@@ -104,8 +108,9 @@ namespace umbriel {
 
     // Loads the `frames`/`delays` arrays of a [cursor.<name>] table. Frame
     // paths are relative to the theme directory and must stay inside it.
+    template <typename Load>
     bool loadFrames(
-        SvgCursorWorker& worker, const toml::table& entry, const std::filesystem::path& themeDir,
+        Load&& load, const toml::table& entry, const std::filesystem::path& themeDir,
         std::vector<SvgCursorSource>& frames, std::vector<int>& delays
     ) {
       const toml::node* framesNode = entry.get("frames");
@@ -128,7 +133,7 @@ namespace umbriel {
           kLog.warn("ignoring missing cursor frame '{}'", file.string());
           return false;
         }
-        auto parsed = loadSvg(worker, file);
+        auto parsed = load(file);
         if (!parsed) {
           kLog.warn("ignoring unparseable cursor frame '{}'", file.string());
           return false;
@@ -138,6 +143,9 @@ namespace umbriel {
       if (const toml::node* delaysNode = entry.get("delays"); delaysNode != nullptr) {
         if (const auto* delaysArray = delaysNode->as_array()) {
           for (const toml::node& node : *delaysArray) {
+            if (delays.size() == frames.size()) {
+              break;
+            }
             if (const auto delay = node.value<int>()) {
               delays.push_back(std::max(0, *delay));
             }
@@ -168,70 +176,145 @@ namespace umbriel {
 
   } // namespace
 
-  SvgCursorTheme::SvgCursorTheme(std::string_view directory) : m_worker(std::make_unique<SvgCursorWorker>()) {
+  void SvgCursorTheme::checkLoadTime() const {
+    if (std::chrono::steady_clock::now() >= m_loadDeadline) {
+      throw ThemeLimit("theme load time");
+    }
+  }
+
+  void SvgCursorTheme::accountFrames(size_t count) {
+    checkLoadTime();
+    if (count > SvgCursorLimits::framesPerCursor) {
+      throw ThemeLimit("frames per cursor");
+    }
+    consume(m_frameReferences, count, SvgCursorLimits::frameReferences, "theme frame references");
+  }
+
+  void SvgCursorTheme::addDefinition(const std::string& name, Definition definition) {
+    checkLoadTime();
+    if (!m_definitions.contains(name) && m_definitions.size() >= SvgCursorLimits::cursorNames) {
+      throw ThemeLimit("cursor names");
+    }
+    m_definitions[name] = std::move(definition);
+  }
+
+  std::optional<std::string> SvgCursorTheme::loadMetadata(const std::filesystem::path& path) {
+    checkLoadTime();
+    auto data = readFile(path, SvgCursorLimits::metadataBytes);
+    if (data) {
+      consume(m_metadataBytes, data->size(), SvgCursorLimits::themeMetadataBytes, "theme metadata bytes");
+    }
+    checkLoadTime();
+    return data;
+  }
+
+  std::optional<SvgCursorSource> SvgCursorTheme::loadSource(const std::filesystem::path& path, bool scalable) {
+    checkLoadTime();
+    std::error_code ec;
+    const auto canonical = std::filesystem::canonical(path, ec);
+    if (ec) {
+      return std::nullopt;
+    }
+    // The same physical SVG can be addressed by aliases and multiple frames.
+    // Scalable and flat metadata use different intrinsic geometry conventions.
+    const std::string key = canonical.string() + (scalable ? "/scalable" : "/flat");
+    if (const auto found = m_sources.find(key); found != m_sources.end()) {
+      return found->second;
+    }
+    consume(m_sourceFiles, 1, SvgCursorLimits::sourceFiles, "source file attempts");
+    auto data = readFile(canonical, SvgCursorWorker::kMaxSourceBytes);
+    if (!data) {
+      return std::nullopt;
+    }
+    // Charge capacity, including failed parses, so retained storage and repeated
+    // bad input cannot exceed the same aggregate budget.
+    consume(m_sourceBytes, data->capacity(), SvgCursorLimits::themeSourceBytes, "theme source bytes");
+    auto result = m_worker->request(*data, scalable, 0, 0, m_loadDeadline);
+    checkLoadTime();
+    if (!result) {
+      return std::nullopt;
+    }
+    SvgCursorSource source;
+    source.data = std::make_shared<const std::string>(std::move(*data));
+    source.width = result->width;
+    source.height = result->height;
+    m_sources.emplace(key, source);
+    return source;
+  }
+
+  SvgCursorTheme::SvgCursorTheme(std::string_view directory)
+      : m_worker(std::make_unique<SvgCursorWorker>()),
+        m_loadDeadline(std::chrono::steady_clock::now() + SvgCursorLimits::loadTime) {
     const std::filesystem::path dir{directory};
     std::error_code ec;
     if (!std::filesystem::is_directory(dir, ec)) {
       kLog.warn("cursor theme '{}' is not a directory", directory);
       return;
     }
-    m_loaded = true;
-
-    // KDE/GNOME cursors_scalable layout: <theme>/cursors_scalable/<name>/
-    // with SVG frames plus a metadata.json. When present it is the theme's
-    // cursor source; the flat <name>.svg scan below covers Umbriel-native
-    // themes. theme.toml still applies on top for hotspot overrides.
-    const std::filesystem::path scalableDir = dir / "cursors_scalable";
-    if (std::filesystem::is_directory(scalableDir, ec)) {
-      loadScalableTheme(scalableDir);
-    } else {
-      for (const auto& entry : std::filesystem::directory_iterator(dir, ec)) {
-        if (ec) {
-          kLog.warn("cannot list cursor theme '{}': {}", directory, ec.message());
-          return;
+    try {
+      // KDE/GNOME cursors_scalable layout: <theme>/cursors_scalable/<name>/
+      // with SVG frames plus a metadata.json. When present it is the theme's
+      // cursor source; the flat <name>.svg scan below covers Umbriel-native
+      // themes. theme.toml still applies on top for hotspot overrides.
+      const std::filesystem::path scalableDir = dir / "cursors_scalable";
+      if (std::filesystem::is_directory(scalableDir, ec)) {
+        loadScalableTheme(scalableDir);
+      } else {
+        for (const auto& entry : std::filesystem::directory_iterator(dir, ec)) {
+          checkLoadTime();
+          consume(m_directoryEntries, 1, SvgCursorLimits::directoryEntries, "directory entries");
+          if (ec) {
+            kLog.warn("cannot list cursor theme '{}': {}", directory, ec.message());
+            return;
+          }
+          if (!entry.is_regular_file(ec) || entry.path().extension() != ".svg") {
+            continue;
+          }
+          accountFrames(1);
+          auto parsed = loadSource(entry.path());
+          if (!parsed) {
+            kLog.warn("ignoring unparseable cursor SVG '{}'", entry.path().string());
+            continue;
+          }
+          Definition definition;
+          definition.svg = std::move(*parsed);
+          addDefinition(entry.path().stem().string(), std::move(definition));
         }
-        if (!entry.is_regular_file(ec) || entry.path().extension() != ".svg") {
-          continue;
-        }
-        auto parsed = loadSvg(*m_worker, entry.path());
-        if (!parsed) {
-          kLog.warn("ignoring unparseable cursor SVG '{}'", entry.path().string());
-          continue;
-        }
-        Definition definition;
-        definition.svg = std::move(*parsed);
-        m_definitions[entry.path().stem().string()] = std::move(definition);
       }
-    }
 
-    loadThemeToml(dir / "theme.toml");
+      loadThemeToml(dir / "theme.toml");
 
-    // Real-world themes frequently omit `default`; left_ptr is the arrow every
-    // theme must have, so alias it rather than falling back to Xcursor.
-    if (!m_definitions.contains("default") && m_definitions.contains("left_ptr")) {
-      m_definitions["default"] = m_definitions["left_ptr"];
-    }
+      // Real-world themes frequently omit `default`; left_ptr is the arrow every
+      // theme must have, so alias it rather than falling back to Xcursor.
+      if (!m_definitions.contains("default") && m_definitions.contains("left_ptr")) {
+        const auto& arrow = m_definitions["left_ptr"];
+        accountFrames(arrow.frames.empty() ? 1 : arrow.frames.size());
+        addDefinition("default", m_definitions["left_ptr"]);
+      }
 
-    if (m_definitions.empty()) {
-      kLog.warn("cursor theme '{}' contains no usable SVG cursors", directory);
+      if (m_definitions.empty()) {
+        kLog.warn("cursor theme '{}' contains no usable SVG cursors", directory);
+      }
+      checkLoadTime();
+      m_loaded = true;
+    } catch (const ThemeLimit& error) {
+      kLog.warn("rejecting SVG cursor theme '{}': exceeded {} budget", directory, error.what());
+      m_definitions.clear();
+      m_sources.clear();
+      m_worker.reset();
+      m_limitExceeded = true;
     }
   }
 
-  SvgCursorTheme::~SvgCursorTheme() {
-    for (auto& [name, sizes] : m_cache) {
-      for (auto& [key, image] : sizes) {
-        if (image.buffer != nullptr) {
-          wlr_buffer_drop(image.buffer);
-        }
-      }
-    }
-  }
+  SvgCursorTheme::~SvgCursorTheme() = default;
 
-  bool SvgCursorTheme::failed() const { return m_worker->failed(); }
+  bool SvgCursorTheme::failed() const { return m_limitExceeded || (m_worker != nullptr && m_worker->failed()); }
 
   void SvgCursorTheme::loadScalableTheme(const std::filesystem::path& dir) {
     std::error_code ec;
     for (const auto& entry : std::filesystem::directory_iterator(dir, ec)) {
+      checkLoadTime();
+      consume(m_directoryEntries, 1, SvgCursorLimits::directoryEntries, "directory entries");
       if (ec) {
         kLog.warn("cannot list scalable cursor theme '{}': {}", dir.string(), ec.message());
         return;
@@ -241,17 +324,27 @@ namespace umbriel {
         continue;
       }
       const std::string name = entry.path().filename().string();
-      std::ifstream metaIn(entry.path() / "metadata.json");
+      const auto metaIn = loadMetadata(entry.path() / "metadata.json");
       if (!metaIn) {
         kLog.warn("scalable cursor '{}' has no metadata.json", name);
         continue;
       }
-      const auto meta = nlohmann::json::parse(metaIn, nullptr, false);
+      const auto meta = nlohmann::json::parse(
+          *metaIn,
+          [](int depth, nlohmann::json::parse_event_t, nlohmann::json&) {
+            if (depth > SvgCursorLimits::jsonDepth) {
+              throw ThemeLimit("JSON nesting");
+            }
+            return true;
+          },
+          false
+      );
       if (meta.is_discarded() || !meta.is_array() || meta.empty()) {
         kLog.warn("scalable cursor '{}' has invalid metadata.json", name);
         continue;
       }
 
+      accountFrames(meta.size());
       std::vector<SvgCursorSource> frames;
       std::vector<int> delays;
       bool ok = true;
@@ -269,7 +362,7 @@ namespace umbriel {
           ok = false;
           break;
         }
-        auto parsed = loadSvg(*m_worker, file, true);
+        auto parsed = loadSource(file, true);
         if (!parsed) {
           kLog.warn("ignoring unparseable scalable cursor frame '{}'", file.string());
           ok = false;
@@ -321,7 +414,7 @@ namespace umbriel {
         definition.frames = std::move(frames);
         definition.frameDelaysMs = std::move(delays);
       }
-      m_definitions[name] = std::move(definition);
+      addDefinition(name, std::move(definition));
     }
   }
 
@@ -335,7 +428,11 @@ namespace umbriel {
     }
     toml::table parsed;
     try {
-      parsed = toml::parse_file(path.string());
+      const auto data = loadMetadata(path);
+      if (!data) {
+        return;
+      }
+      parsed = toml::parse(*data, path.string());
     } catch (const toml::parse_error& error) {
       kLog.warn("ignoring invalid {}: {}", path.string(), error.description());
       return;
@@ -353,6 +450,9 @@ namespace umbriel {
     const auto* cursors = parsed.get_as<toml::table>("cursor");
     if (cursors == nullptr) {
       return;
+    }
+    if (cursors->size() > SvgCursorLimits::cursorNames) {
+      throw ThemeLimit("cursor names in metadata");
     }
     const std::filesystem::path themeDir = path.parent_path();
     for (const auto& [key, node] : *cursors) {
@@ -374,7 +474,12 @@ namespace umbriel {
         // Animated cursors may exist only in theme.toml (no <name>.svg).
         std::vector<SvgCursorSource> frames;
         std::vector<int> delays;
-        if (!loadFrames(*m_worker, *entry, themeDir, frames, delays)) {
+        if (const auto* array = entry->get_as<toml::array>("frames")) {
+          accountFrames(array->size());
+        }
+        if (!loadFrames(
+                [this](const std::filesystem::path& file) { return loadSource(file); }, *entry, themeDir, frames, delays
+            )) {
           kLog.warn("ignoring invalid frames for cursor '{}' in {}", name, path.string());
           continue;
         }
@@ -389,7 +494,7 @@ namespace umbriel {
           definition.hotspotY = y;
           definition.hasHotspot = true;
         }
-        m_definitions[name] = std::move(definition);
+        addDefinition(name, std::move(definition));
         continue;
       }
 
@@ -426,24 +531,35 @@ namespace umbriel {
     return &definition;
   }
 
-  SvgCursorTheme::Image* SvgCursorTheme::cachedRender(
-      const SvgCursorSource& svg, const std::string& name, int frame, int pixelWidth, int pixelHeight
-  ) {
-    auto& sizes = m_cache[name];
-    const RenderKey key{frame, pixelWidth, pixelHeight};
-    auto it = sizes.find(key);
-    if (it == sizes.end()) {
-      wlr_buffer* buffer = renderSvg(*m_worker, svg, pixelWidth, pixelHeight);
-      if (buffer == nullptr) {
-        return nullptr;
-      }
-      Image rendered;
-      rendered.buffer = buffer;
-      rendered.pixelWidth = pixelWidth;
-      rendered.pixelHeight = pixelHeight;
-      it = sizes.emplace(key, rendered).first;
+  std::optional<SvgCursorTheme::Image>
+  SvgCursorTheme::cachedRender(const SvgCursorSource& svg, int pixelWidth, int pixelHeight) {
+    const RenderKey key{svg.data.get(), pixelWidth, pixelHeight};
+    if (auto found = m_cache.find(key); found != m_cache.end()) {
+      found->second.lastUse = ++m_cacheClock;
+      return found->second.image;
     }
-    return &it->second;
+    wlr_buffer* buffer = renderSvg(*m_worker, svg, pixelWidth, pixelHeight);
+    if (buffer == nullptr) {
+      return std::nullopt;
+    }
+    Image rendered;
+    rendered.buffer = std::shared_ptr<wlr_buffer>(buffer, wlr_buffer_drop);
+    rendered.pixelWidth = pixelWidth;
+    rendered.pixelHeight = pixelHeight;
+    const size_t bytes = static_cast<size_t>(pixelWidth) * pixelHeight * 4;
+    // Prepare the candidate first: a failed render must not evict good pixels.
+    // Values held by consumers retain their own buffer ownership after eviction.
+    while (!m_cache.empty()
+           && (m_cache.size() >= SvgCursorLimits::cacheEntries || bytes > SvgCursorLimits::cacheBytes - m_cacheBytes)) {
+      const auto oldest = std::ranges::min_element(m_cache, [](const auto& a, const auto& b) {
+        return a.second.lastUse < b.second.lastUse;
+      });
+      m_cacheBytes -= oldest->second.bytes;
+      m_cache.erase(oldest);
+    }
+    m_cache.emplace(key, CachedImage{rendered, bytes, ++m_cacheClock});
+    m_cacheBytes += bytes;
+    return rendered;
   }
 
   const SvgCursorSource* SvgCursorTheme::frameSvg(const Definition& definition, int frame) {
@@ -454,27 +570,27 @@ namespace umbriel {
     return &definition.frames[std::clamp(frame, 0, count - 1)];
   }
 
-  const SvgCursorTheme::Image* SvgCursorTheme::image(std::string_view name, int logicalSize) {
+  std::optional<SvgCursorTheme::Image> SvgCursorTheme::image(std::string_view name, int logicalSize) {
     return imageFrame(name, logicalSize, 0);
   }
 
-  const SvgCursorTheme::Image* SvgCursorTheme::imageFrame(std::string_view name, int logicalSize, int frame) {
+  std::optional<SvgCursorTheme::Image> SvgCursorTheme::imageFrame(std::string_view name, int logicalSize, int frame) {
     if (logicalSize <= 0) {
-      return nullptr;
+      return std::nullopt;
     }
     double hotspotX = 0, hotspotY = 0;
     const Definition* definition = definitionFor(name, hotspotX, hotspotY);
     if (definition == nullptr) {
-      return nullptr;
+      return std::nullopt;
     }
     const SvgCursorSource* svg = frameSvg(*definition, frame);
     if (svg == nullptr) {
-      return nullptr;
+      return std::nullopt;
     }
 
     const auto dimensions = logicalDimensions(*svg, logicalSize);
     if (!dimensions) {
-      return nullptr;
+      return std::nullopt;
     }
     const auto [width, height] = *dimensions;
     const double longest = std::max(width, height);
@@ -484,9 +600,9 @@ namespace umbriel {
     const double pixels = targetHeight >= kMaxPixels * heightRatio ? kMaxPixels : targetHeight / heightRatio;
     const int pixelWidth = std::max(1, static_cast<int>(std::lround(widthRatio * pixels)));
     const int pixelHeight = std::max(1, static_cast<int>(std::lround(heightRatio * pixels)));
-    Image* image = cachedRender(*svg, std::string(name), frame, pixelWidth, pixelHeight);
-    if (image == nullptr) {
-      return nullptr;
+    auto image = cachedRender(*svg, pixelWidth, pixelHeight);
+    if (!image) {
+      return std::nullopt;
     }
 
     // Recompute per-call fields that depend on logicalSize; buffer and pixel
@@ -537,8 +653,8 @@ namespace umbriel {
     const auto [width, height] = *dimensions;
     const int pixelHeight = std::max(1, static_cast<int>(std::lround(height)));
     const int pixelWidth = std::max(1, static_cast<int>(std::lround(width)));
-    const Image* cached = cachedRender(*svg, std::string(name), 0, pixelWidth, pixelHeight);
-    if (cached == nullptr) {
+    const auto cached = cachedRender(*svg, pixelWidth, pixelHeight);
+    if (!cached) {
       return std::nullopt;
     }
     Image image = *cached;

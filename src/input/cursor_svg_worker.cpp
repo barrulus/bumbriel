@@ -8,15 +8,18 @@
 #include "core/log.h"
 #include "core/process.h"
 
+#include <algorithm>
 #include <cerrno>
 #include <chrono>
 #include <cmath>
 #include <csignal>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <poll.h>
 #include <string>
 #include <sys/prctl.h>
+#include <sys/resource.h>
 #include <sys/socket.h>
 #include <sys/syscall.h>
 #include <sys/wait.h>
@@ -107,8 +110,7 @@ namespace umbriel {
       return sent;
     }
 
-    int receiveProcess(int socket) {
-      const auto deadline = Clock::now() + kTimeout;
+    int receiveProcess(int socket, Clock::time_point deadline) {
       if (!ready(socket, POLLIN, deadline)) {
         return -1;
       }
@@ -175,7 +177,7 @@ namespace umbriel {
     return false;
   }
 
-  bool SvgCursorWorker::start() {
+  bool SvgCursorWorker::start(Clock::time_point deadline) {
     int channel[2];
     if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, channel) != 0) {
       return false;
@@ -202,7 +204,7 @@ namespace umbriel {
     if (child < 0) {
       return false;
     }
-    m_process = receiveProcess(m_socket);
+    m_process = receiveProcess(m_socket, deadline);
     return m_process >= 0;
   }
 
@@ -226,7 +228,7 @@ namespace umbriel {
   }
 
   std::optional<SvgCursorWorker::Result>
-  SvgCursorWorker::request(std::string_view svg, bool scalable, int width, int height) {
+  SvgCursorWorker::request(std::string_view svg, bool scalable, int width, int height, Clock::time_point deadline) {
     if (m_failed
         || svg.empty()
         || svg.size() > kMaxSourceBytes
@@ -241,10 +243,10 @@ namespace umbriel {
       stop();
       return std::nullopt;
     };
-    if (m_socket < 0 && !start()) {
+    deadline = std::min(deadline, Clock::now() + kTimeout);
+    if (Clock::now() >= deadline || (m_socket < 0 && !start(deadline))) {
       return fail();
     }
-    const auto deadline = Clock::now() + kTimeout;
     Request request{
         kMagic, static_cast<uint32_t>(svg.size()), static_cast<uint32_t>(width), static_cast<uint32_t>(height),
         scalable ? 1U : 0U
@@ -273,6 +275,25 @@ namespace umbriel {
 
   int runSvgCursorWorker() {
     alarm(0);
+    // Set only in the exec'd helper, before librsvg initializes Rayon. A cursor
+    // filter must not grow a CPU-sized pool or its per-thread allocator arenas.
+    if (setenv("RAYON_NUM_THREADS", "2", 1) != 0) {
+      return 1;
+    }
+#ifndef UMBRIEL_ADDRESS_SANITIZED
+    // ASan reserves a very large shadow mapping before main. Applying an
+    // address-space cap there would prevent every subsequent allocation.
+    rlimit limit{};
+    if (getrlimit(RLIMIT_AS, &limit) != 0) {
+      return 1;
+    }
+    constexpr rlim_t kAddressSpace = 1024ULL * 1024 * 1024;
+    limit.rlim_cur = std::min(limit.rlim_cur, kAddressSpace);
+    limit.rlim_max = std::min(limit.rlim_max, kAddressSpace);
+    if (setrlimit(RLIMIT_AS, &limit) != 0) {
+      return 1;
+    }
+#endif
     while (true) {
       Request request{};
       // Idle until a request or EOF. Parent death kills the worker even while

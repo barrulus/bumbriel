@@ -99,6 +99,19 @@ point_theme "$SCALABLE"
 "$POINTER" 1280 720 move 642 360 > /dev/null
 await_image "scalable cursor" '.image.texture_width == 128 and .image.texture_height == 128 and .image.render_width == 32 and .image.render_height == 32'
 
+# Reject a whole theme that exceeds a load budget, then repair it and reload
+# unchanged settings. This exercises recovery from a load failure without a
+# worker crash or a configuration-diff shortcut hiding the transition.
+LIMITED=$UMBRIEL_RUNTIME_DIR/limited-cursors
+mkdir -p "$LIMITED"
+cp "$SCALABLE/cursors_scalable/left_ptr/left_ptr.svg" "$LIMITED/default.svg"
+head -c 262145 /dev/zero | tr '\0' ' ' > "$LIMITED/theme.toml"
+point_theme "$LIMITED"
+await_image "over-budget theme fallback" '.image.texture_width == 3 and .image.texture_height == 3'
+printf '[theme]\nhotspot_x = 0\nhotspot_y = 0\n' > "$LIMITED/theme.toml"
+"$UMBRIEL" msg config-reload > /dev/null
+await_image "repaired theme" '.image.texture_width == 96 and .image.texture_height == 96'
+
 # Starting directly in SVG mode must preserve the inherited Xcursor theme for
 # clients and subsequent cursor-manager reloads.
 STARTUP=$UMBRIEL_RUNTIME_DIR/startup
@@ -242,4 +255,4 @@ kill "$startup_pid"
 wait "$startup_pid"
 trap - EXIT
 
-echo "SVG rendering, animation, worker failure/reload, captured pixels, spawning, fallback, and startup work"
+echo "SVG rendering, animation, budget/worker recovery, captured pixels, spawning, fallback, and startup work"

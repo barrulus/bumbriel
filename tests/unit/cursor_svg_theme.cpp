@@ -1,6 +1,7 @@
 #include "check.h"
 #include "core/process.h"
 #include "input/cursor_svg.h"
+#include "input/cursor_svg_limits.h"
 #include "input/cursor_svg_worker.h"
 
 extern "C" {
@@ -18,6 +19,7 @@ extern "C" {
 #include <set>
 #include <stdexcept>
 #include <string>
+#include <sys/resource.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -109,14 +111,26 @@ UMBRIEL_TEST(cursorSvgFilteredRenderingKeepsThreadsOutOfCompositor) {
   int child = -1;
   {
     umbriel::SvgCursorTheme theme(dir.string());
-    const auto* image = theme.image("left_ptr", 24);
-    CHECK(image != nullptr);
-    if (image != nullptr) {
-      CHECK(alphaAt(image->buffer, 48, 48) > 200);
-      CHECK(alphaAt(image->buffer, 20, 48) > 0);
+    auto image = theme.image("left_ptr", 24);
+    CHECK(image != std::nullopt);
+    if (image != std::nullopt) {
+      CHECK(alphaAt(image->buffer.get(), 48, 48) > 200);
+      CHECK(alphaAt(image->buffer.get(), 20, 48) > 0);
     }
     child = newChild(beforeChildren);
     if (child > 0) {
+      size_t childThreads = 0;
+      for ([[maybe_unused]] const auto& task :
+           std::filesystem::directory_iterator("/proc/" + std::to_string(child) + "/task")) {
+        ++childThreads;
+      }
+      CHECK(childThreads <= 3); // main thread plus at most two Rayon workers
+#ifndef UMBRIEL_ADDRESS_SANITIZED
+      rlimit limit{};
+      CHECK_EQ(prlimit(child, RLIMIT_AS, nullptr, &limit), 0);
+      CHECK(limit.rlim_cur <= 1024ULL * 1024 * 1024);
+      CHECK(limit.rlim_max <= 1024ULL * 1024 * 1024);
+#endif
       for (const auto& fd : std::filesystem::directory_iterator("/proc/" + std::to_string(child) + "/fd")) {
         std::error_code error;
         CHECK(std::filesystem::read_symlink(fd.path(), error) != sentinel);
@@ -167,16 +181,20 @@ UMBRIEL_TEST(cursorSvgWorkerCrashPreservesCachedPixelsAndReloadRecovers) {
   writeFile(dir / "left_ptr.svg", kFrameSvg);
   const auto before = children();
   umbriel::SvgCursorTheme theme(dir.string());
-  const auto* cached = theme.image("left_ptr", 24);
-  CHECK(cached != nullptr);
+  auto cached = theme.image("left_ptr", 24);
+  CHECK(cached != std::nullopt);
   const int child = newChild(before);
-  if (child > 0 && cached != nullptr) {
+  if (child > 0 && cached != std::nullopt) {
     CHECK_EQ(kill(child, SIGKILL), 0);
     CHECK(!theme.image("left_ptr", 30));
-    CHECK_EQ(theme.image("left_ptr", 24), cached);
-    CHECK_EQ(pixelAt(cached->buffer, 48, 48), 0xff000000U);
+    const auto afterCrash = theme.image("left_ptr", 24);
+    CHECK(afterCrash.has_value());
+    if (afterCrash) {
+      CHECK_EQ(afterCrash->buffer, cached->buffer);
+    }
+    CHECK_EQ(pixelAt(cached->buffer.get(), 48, 48), 0xff000000U);
     umbriel::SvgCursorTheme reloaded(dir.string());
-    CHECK(reloaded.image("left_ptr", 30) != nullptr);
+    CHECK(reloaded.image("left_ptr", 30) != std::nullopt);
   }
   std::filesystem::remove_all(dir);
 }
@@ -198,8 +216,221 @@ UMBRIEL_TEST(cursorSvgWorkerRejectsBadRequestsAndContinuesAfterInvalidSvg) {
   writeFile(dir / "left_ptr.svg", std::string(umbriel::SvgCursorWorker::kMaxSourceBytes + 1, 'x'));
   writeFile(dir / "theme.toml", "[theme]\nhotspot_x = 0\nhotspot_y = 0\n");
   umbriel::SvgCursorTheme theme(dir.string());
-  CHECK(theme.image("left_ptr", 24) == nullptr);
+  CHECK(theme.image("left_ptr", 24) == std::nullopt);
   std::filesystem::remove_all(dir);
+}
+
+UMBRIEL_TEST(cursorSvgCacheEvictsByBytesAndKeepsOwnedImagesAlive) {
+  const auto dir = makeThemeDir("cache-bytes");
+  writeFile(dir / "theme.toml", "[theme]\nhotspot_x = 0.5\nhotspot_y = 0.5\n");
+  writeFile(dir / "default.svg", kFrameSvg);
+  std::optional<umbriel::SvgCursorTheme::Image> retained;
+  {
+    const auto before = children();
+    umbriel::SvgCursorTheme theme(dir.string());
+    retained = theme.xwaylandImage("default", 1024);
+    CHECK(retained.has_value());
+    // Five distinct rasters of nearly 4 MiB exceed the 16 MiB byte budget,
+    // well before the independent entry-count limit is reached.
+    for (int size = 1023; size >= 1020; --size) {
+      CHECK(theme.xwaylandImage("default", size).has_value());
+    }
+    const int child = newChild(before);
+    if (child > 0) {
+      CHECK_EQ(kill(child, SIGKILL), 0);
+      CHECK(!theme.xwaylandImage("default", 1024));
+      CHECK(theme.xwaylandImage("default", 1020).has_value());
+    }
+  }
+  // Both cache eviction and theme destruction leave a retained image valid.
+  if (retained) {
+    CHECK_EQ(pixelAt(retained->buffer.get(), 512, 512), 0xff000000U);
+    CHECK_EQ(retained->hotspotX, 512);
+  }
+  std::filesystem::remove_all(dir);
+}
+
+UMBRIEL_TEST(cursorSvgCacheEvictsLeastRecentlyUsedEntriesAndSharesAliases) {
+  const auto dir = makeThemeDir("cache-entries");
+  writeFile(dir / "theme.toml", "[theme]\nhotspot_x = 0\nhotspot_y = 0\n");
+  // Distinct physical sources stay distinct; symlinks share parsed data and
+  // raster storage. Small rasters hit the entry budget without the byte cap.
+  for (size_t i = 0; i <= umbriel::SvgCursorLimits::cacheEntries; ++i) {
+    writeFile(dir / ("c" + std::to_string(i) + ".svg"), kFrameSvg);
+  }
+  std::filesystem::create_symlink("c0.svg", dir / "alias.svg");
+  const auto before = children();
+  umbriel::SvgCursorTheme theme(dir.string());
+  auto first = theme.image("c0", 1);
+  auto alias = theme.image("alias", 1);
+  CHECK(first.has_value() && alias.has_value());
+  if (first && alias) {
+    CHECK_EQ(first->buffer, alias->buffer);
+  }
+  for (size_t i = 1; i < umbriel::SvgCursorLimits::cacheEntries; ++i) {
+    CHECK(theme.image("c" + std::to_string(i), 1).has_value());
+  }
+  CHECK(theme.image("alias", 1).has_value()); // touch c0; c1 must become oldest
+  CHECK(theme.image("c" + std::to_string(umbriel::SvgCursorLimits::cacheEntries), 1).has_value());
+  const int child = newChild(before);
+  if (child > 0) {
+    CHECK_EQ(kill(child, SIGKILL), 0);
+    CHECK(!theme.image("c1", 1));
+    CHECK(theme.image("c0", 1).has_value());
+    CHECK(theme.image("c2", 1).has_value());
+  }
+  std::filesystem::remove_all(dir);
+}
+
+UMBRIEL_TEST(cursorSvgImageMetadataDoesNotChangeWhenCappedRasterIsReused) {
+  const auto dir = makeThemeDir("image-value");
+  writeFile(dir / "theme.toml", "[theme]\nhotspot_x = 0.5\nhotspot_y = 0.5\n");
+  writeFile(dir / "default.svg", kFrameSvg);
+  umbriel::SvgCursorTheme theme(dir.string());
+  const auto small = theme.image("default", 128);
+  const auto large = theme.image("default", 256);
+  CHECK(small.has_value() && large.has_value());
+  if (small && large) {
+    CHECK_EQ(small->buffer, large->buffer);
+    CHECK_EQ(small->hotspotX, 64);
+    CHECK_EQ(small->scale, 2.0F);
+    CHECK_EQ(large->hotspotX, 128);
+    CHECK_EQ(large->scale, 1.0F);
+  }
+  std::filesystem::remove_all(dir);
+}
+
+UMBRIEL_TEST(cursorSvgRejectsOversizedAndDeepMetadataWithoutKeepingPartialTheme) {
+  const auto dir = makeThemeDir("metadata-budget");
+  writeFile(dir / "default.svg", kFrameSvg);
+  writeFile(dir / "theme.toml", std::string(umbriel::SvgCursorLimits::metadataBytes + 1, ' '));
+  {
+    umbriel::SvgCursorTheme theme(dir.string());
+    CHECK(!theme.valid());
+    CHECK(theme.failed());
+    CHECK(!theme.image("default", 24));
+  }
+  writeFile(dir / "theme.toml", "[theme]\nhotspot_x = 0\nhotspot_y = 0\n");
+  std::filesystem::create_directories(dir / "cursors_scalable/default");
+  writeFile(dir / "cursors_scalable/default/metadata.json", std::string(100, '[') + "0" + std::string(100, ']'));
+  {
+    umbriel::SvgCursorTheme theme(dir.string());
+    CHECK(!theme.valid());
+    CHECK(!theme.image("default", 24));
+  }
+  std::filesystem::remove_all(dir);
+}
+
+UMBRIEL_TEST(cursorSvgRejectsExcessiveFramesButSharesRepeatedSources) {
+  const auto dir = makeThemeDir("frame-budget");
+  writeFile(dir / "frames/frame.svg", kFrameSvg);
+  const auto metadata = [&](size_t frames, size_t names) {
+    std::string text = "[theme]\nhotspot_x = 0\nhotspot_y = 0\n";
+    for (size_t name = 0; name < names; ++name) {
+      text += "[cursor.c" + std::to_string(name) + "]\nframes = [";
+      for (size_t i = 0; i < frames; ++i) {
+        text += "\"frames/frame.svg\",";
+      }
+      text += "]\n";
+    }
+    writeFile(dir / "theme.toml", text);
+  };
+  metadata(umbriel::SvgCursorLimits::framesPerCursor, 1);
+  {
+    umbriel::SvgCursorTheme theme(dir.string());
+    CHECK(theme.valid());
+    const auto first = theme.image("c0", 24);
+    const auto last = theme.imageFrame("c0", 24, 255);
+    CHECK(first.has_value() && last.has_value());
+    if (first && last) {
+      CHECK_EQ(first->buffer, last->buffer);
+      CHECK_EQ(last->frameCount, 256);
+    }
+  }
+  metadata(umbriel::SvgCursorLimits::framesPerCursor + 1, 1);
+  {
+    umbriel::SvgCursorTheme theme(dir.string());
+    CHECK(!theme.valid());
+  }
+  // 17 * 256 references exceed the aggregate frame budget. Source sharing
+  // prevents repeated file reads from hiding which limit this exercises.
+  metadata(256, 17);
+  {
+    umbriel::SvgCursorTheme theme(dir.string());
+    CHECK(!theme.valid());
+    CHECK(!theme.image("c0", 24));
+  }
+  std::filesystem::remove_all(dir);
+}
+
+UMBRIEL_TEST(cursorSvgRejectsAggregateSourceAndNameBudgets) {
+  const auto dir = makeThemeDir("source-budget");
+  writeFile(dir / "theme.toml", "[theme]\nhotspot_x = 0\nhotspot_y = 0\n");
+  std::string padded(kFrameSvg);
+  padded.resize(umbriel::SvgCursorWorker::kMaxSourceBytes, ' ');
+  for (int i = 0; i < 17; ++i) {
+    writeFile(dir / ("c" + std::to_string(i) + ".svg"), padded);
+  }
+  {
+    umbriel::SvgCursorTheme theme(dir.string());
+    CHECK(!theme.valid());
+    CHECK(!theme.image("c0", 24));
+  }
+  std::filesystem::remove_all(dir);
+  writeFile(dir / "default.svg", kFrameSvg);
+  for (size_t i = 0; i < umbriel::SvgCursorLimits::cursorNames; ++i) {
+    std::filesystem::create_symlink("default.svg", dir / ("c" + std::to_string(i) + ".svg"));
+  }
+  {
+    umbriel::SvgCursorTheme theme(dir.string());
+    CHECK(!theme.valid());
+    CHECK(!theme.image("default", 24));
+  }
+  std::filesystem::remove_all(dir);
+}
+
+UMBRIEL_TEST(cursorSvgRejectsAggregateMetadataAndDirectoryBudgets) {
+  const auto dir = makeThemeDir("metadata-and-directory-budget");
+  writeFile(dir / "cursors_scalable/default/frame.svg", kFrameSvg);
+  std::string metadata = R"([{"filename":"frame.svg","nominal_size":24,"hotspot_x":0,"hotspot_y":0}])";
+  metadata.resize(umbriel::SvgCursorLimits::metadataBytes, ' ');
+  writeFile(dir / "cursors_scalable/default/metadata.json", metadata);
+  // Aliases share source bytes, but metadata parsing still consumes work.
+  for (int i = 0; i < 16; ++i) {
+    std::filesystem::create_directory_symlink("default", dir / "cursors_scalable" / ("c" + std::to_string(i)));
+  }
+  {
+    umbriel::SvgCursorTheme theme(dir.string());
+    CHECK(!theme.valid());
+    CHECK(theme.failed());
+    CHECK(!theme.image("default", 24));
+  }
+  std::filesystem::remove_all(dir);
+  for (size_t i = 0; i <= umbriel::SvgCursorLimits::directoryEntries; ++i) {
+    writeFile(dir / ("unrelated-" + std::to_string(i)), "");
+  }
+  {
+    umbriel::SvgCursorTheme theme(dir.string());
+    CHECK(!theme.valid());
+    CHECK(theme.failed());
+  }
+  std::filesystem::remove_all(dir);
+}
+
+UMBRIEL_TEST(cursorSvgWorkerHonoursCallerDeadline) {
+  const auto before = children();
+  umbriel::SvgCursorWorker worker;
+  CHECK(worker.request(kFrameSvg, false).has_value());
+  const int child = newChild(before);
+  if (child <= 0) {
+    return;
+  }
+  CHECK_EQ(kill(child, SIGSTOP), 0);
+  int status = 0;
+  CHECK_EQ(waitpid(child, &status, WUNTRACED), child);
+  const auto started = std::chrono::steady_clock::now();
+  CHECK(!worker.request(kFrameSvg, false, 96, 96, started + std::chrono::milliseconds(50)));
+  CHECK(std::chrono::steady_clock::now() - started < std::chrono::seconds(1));
 }
 
 UMBRIEL_TEST(cursorSvgThemeUnionsClipShapesAndIntersectsNestedClips) {
@@ -217,13 +448,13 @@ UMBRIEL_TEST(cursorSvgThemeUnionsClipShapesAndIntersectsNestedClips) {
       <g opacity="0.5" clip-path="url(#limit)"><rect width="24" height="24" clip-path="url(#union)"/></g>
     </svg>)svg");
   umbriel::SvgCursorTheme theme(dir.string());
-  const auto* image = theme.image("left_ptr", 24);
-  CHECK(image != nullptr);
-  if (image != nullptr) {
-    CHECK_NEAR(alphaAt(image->buffer, 5 * 4, 5 * 4), 128, 1);
-    CHECK_NEAR(alphaAt(image->buffer, 14 * 4, 5 * 4), 128, 1);
-    CHECK_EQ(alphaAt(image->buffer, 11 * 4, 5 * 4), 0);
-    CHECK_EQ(alphaAt(image->buffer, 5 * 4, 15 * 4), 0);
+  auto image = theme.image("left_ptr", 24);
+  CHECK(image != std::nullopt);
+  if (image != std::nullopt) {
+    CHECK_NEAR(alphaAt(image->buffer.get(), 5 * 4, 5 * 4), 128, 1);
+    CHECK_NEAR(alphaAt(image->buffer.get(), 14 * 4, 5 * 4), 128, 1);
+    CHECK_EQ(alphaAt(image->buffer.get(), 11 * 4, 5 * 4), 0);
+    CHECK_EQ(alphaAt(image->buffer.get(), 5 * 4, 15 * 4), 0);
   }
   std::filesystem::remove_all(dir);
 }
@@ -239,12 +470,12 @@ UMBRIEL_TEST(cursorSvgThemeClipPreservesEvenOddFillRule) {
       <g transform="translate(2 2)" clip-path="url(#c)"><rect width="20" height="20"/></g>
     </svg>)svg");
   umbriel::SvgCursorTheme theme(dir.string());
-  const auto* image = theme.image("left_ptr", 24);
-  CHECK(image != nullptr);
-  if (image != nullptr) {
-    CHECK_EQ(alphaAt(image->buffer, 4 * 4, 4 * 4), 255);
-    CHECK_EQ(alphaAt(image->buffer, 7 * 4, 7 * 4), 0);
-    CHECK_EQ(alphaAt(image->buffer, 14 * 4, 7 * 4), 255);
+  auto image = theme.image("left_ptr", 24);
+  CHECK(image != std::nullopt);
+  if (image != std::nullopt) {
+    CHECK_EQ(alphaAt(image->buffer.get(), 4 * 4, 4 * 4), 255);
+    CHECK_EQ(alphaAt(image->buffer.get(), 7 * 4, 7 * 4), 0);
+    CHECK_EQ(alphaAt(image->buffer.get(), 14 * 4, 7 * 4), 255);
   }
   std::filesystem::remove_all(dir);
 }
@@ -262,14 +493,14 @@ UMBRIEL_TEST(cursorSvgThemeCompositesGroupAndShapeOpacity) {
       <rect x="17" y="3" width="4" height="4" fill="black" stroke="black" stroke-width="4" opacity="0.5"/>
     </svg>)svg");
   umbriel::SvgCursorTheme theme(dir.string());
-  const auto* image = theme.image("left_ptr", 24);
-  CHECK(image != nullptr);
-  if (image != nullptr) {
-    CHECK_NEAR(alphaAt(image->buffer, 3 * 4, 4 * 4), 128, 1);
-    CHECK_NEAR(alphaAt(image->buffer, 8 * 4, 4 * 4), 128, 1);
-    CHECK_EQ(pixelAt(image->buffer, 8 * 4, 4 * 4) & 0x00ffffffU, 0x00000080U);
-    CHECK_NEAR(alphaAt(image->buffer, 4 * 4, 17 * 4), 64, 1);
-    CHECK_NEAR(alphaAt(image->buffer, 18 * 4, 4 * 4), 128, 1);
+  auto image = theme.image("left_ptr", 24);
+  CHECK(image != std::nullopt);
+  if (image != std::nullopt) {
+    CHECK_NEAR(alphaAt(image->buffer.get(), 3 * 4, 4 * 4), 128, 1);
+    CHECK_NEAR(alphaAt(image->buffer.get(), 8 * 4, 4 * 4), 128, 1);
+    CHECK_EQ(pixelAt(image->buffer.get(), 8 * 4, 4 * 4) & 0x00ffffffU, 0x00000080U);
+    CHECK_NEAR(alphaAt(image->buffer.get(), 4 * 4, 17 * 4), 64, 1);
+    CHECK_NEAR(alphaAt(image->buffer.get(), 18 * 4, 4 * 4), 128, 1);
   }
   std::filesystem::remove_all(dir);
 }
@@ -286,11 +517,11 @@ UMBRIEL_TEST(cursorSvgThemeRendersGradientsAndUse) {
       <use href="#shape"/>
     </svg>)svg");
   umbriel::SvgCursorTheme theme(dir.string());
-  const auto* image = theme.image("left_ptr", 24);
-  CHECK(image != nullptr);
-  if (image != nullptr) {
-    const uint32_t left = pixelAt(image->buffer, 2 * 4, 12 * 4);
-    const uint32_t right = pixelAt(image->buffer, 21 * 4, 12 * 4);
+  auto image = theme.image("left_ptr", 24);
+  CHECK(image != std::nullopt);
+  if (image != std::nullopt) {
+    const uint32_t left = pixelAt(image->buffer.get(), 2 * 4, 12 * 4);
+    const uint32_t right = pixelAt(image->buffer.get(), 21 * 4, 12 * 4);
     CHECK_EQ(left >> 24, 255U);
     CHECK(((left >> 16) & 255U) > (left & 255U));
     CHECK((right & 255U) > ((right >> 16) & 255U));
@@ -309,15 +540,15 @@ UMBRIEL_TEST(cursorSvgThemeRendersGaussianBlurFilter) {
       <rect x="8" y="8" width="8" height="8" fill="red" filter="url(#blur)"/>
     </svg>)svg");
   umbriel::SvgCursorTheme theme(dir.string());
-  const auto* image = theme.image("left_ptr", 24);
-  CHECK(image != nullptr);
-  if (image != nullptr) {
-    const int outside = alphaAt(image->buffer, 6 * 4, 12 * 4);
-    const int center = alphaAt(image->buffer, 12 * 4, 12 * 4);
+  auto image = theme.image("left_ptr", 24);
+  CHECK(image != std::nullopt);
+  if (image != std::nullopt) {
+    const int outside = alphaAt(image->buffer.get(), 6 * 4, 12 * 4);
+    const int center = alphaAt(image->buffer.get(), 12 * 4, 12 * 4);
     CHECK(outside > 0);
     CHECK(outside < center);
     CHECK(center < 255);
-    CHECK_EQ(alphaAt(image->buffer, 0, 0), 0);
+    CHECK_EQ(alphaAt(image->buffer.get(), 0, 0), 0);
   }
   std::filesystem::remove_all(dir);
 }
@@ -330,14 +561,14 @@ UMBRIEL_TEST(cursorSvgThemeRejectsInvalidOrDimensionlessFiles) {
   writeFile(dir / "sized.svg", R"svg(
     <svg xmlns="http://www.w3.org/2000/svg" width="32" height="16"><rect width="32" height="16"/></svg>)svg");
   umbriel::SvgCursorTheme theme(dir.string());
-  CHECK(theme.image("broken", 24) == nullptr);
-  CHECK(theme.image("dimensionless", 24) == nullptr);
-  const auto* image = theme.image("sized", 24);
-  CHECK(image != nullptr);
-  if (image != nullptr) {
+  CHECK(theme.image("broken", 24) == std::nullopt);
+  CHECK(theme.image("dimensionless", 24) == std::nullopt);
+  auto image = theme.image("sized", 24);
+  CHECK(image != std::nullopt);
+  if (image != std::nullopt) {
     CHECK_EQ(image->pixelWidth, 192);
     CHECK_EQ(image->pixelHeight, 96);
-    CHECK_EQ(alphaAt(image->buffer, 96, 48), 255);
+    CHECK_EQ(alphaAt(image->buffer.get(), 96, 48), 255);
   }
   const auto xwayland = theme.xwaylandImage("sized", 24);
   CHECK(xwayland.has_value());
@@ -360,14 +591,14 @@ UMBRIEL_TEST(cursorSvgThemeOmitsArcWithIdenticalEndpoints) {
       <path d="M2 2 L20 2 L20 20 Z"/>
     </svg>)svg");
   umbriel::SvgCursorTheme theme(dir.string());
-  const auto* arc = theme.image("arc", 24);
-  const auto* reference = theme.image("reference", 24);
-  CHECK(arc != nullptr);
-  CHECK(reference != nullptr);
-  if (arc != nullptr && reference != nullptr) {
+  auto arc = theme.image("arc", 24);
+  auto reference = theme.image("reference", 24);
+  CHECK(arc != std::nullopt);
+  CHECK(reference != std::nullopt);
+  if (arc != std::nullopt && reference != std::nullopt) {
     for (int y = 0; y < 96; ++y) {
       for (int x = 0; x < 96; ++x) {
-        CHECK_EQ(pixelAt(arc->buffer, x, y), pixelAt(reference->buffer, x, y));
+        CHECK_EQ(pixelAt(arc->buffer.get(), x, y), pixelAt(reference->buffer.get(), x, y));
       }
     }
   }
@@ -381,12 +612,12 @@ UMBRIEL_TEST(cursorSvgThemeStaticCursor) {
 
   umbriel::SvgCursorTheme theme(dir.string());
   CHECK(theme.valid());
-  const auto* image = theme.image("left_ptr", 24);
-  CHECK(image != nullptr);
+  auto image = theme.image("left_ptr", 24);
+  CHECK(image != std::nullopt);
   CHECK_EQ(image->frameCount, 1);
   CHECK_EQ(image->frameDelayMs, 0);
   CHECK_EQ(image->pixelHeight, 96); // 24 logical * 4x supersample
-  CHECK(theme.image("missing", 24) == nullptr);
+  CHECK(theme.image("missing", 24) == std::nullopt);
 
   std::filesystem::remove_all(dir);
 }
@@ -397,12 +628,12 @@ UMBRIEL_TEST(cursorSvgThemeRejectsNonFiniteHotspots) {
 
   writeFile(dir / "theme.toml", "[theme]\nhotspot_x = nan\nhotspot_y = 0.0\n");
   umbriel::SvgCursorTheme invalidX(dir.string());
-  CHECK(invalidX.image("left_ptr", 24) == nullptr);
+  CHECK(invalidX.image("left_ptr", 24) == std::nullopt);
   CHECK(!invalidX.xwaylandImage("left_ptr", 24));
 
   writeFile(dir / "theme.toml", "[theme]\nhotspot_x = 0.0\nhotspot_y = nan\n");
   umbriel::SvgCursorTheme invalidY(dir.string());
-  CHECK(invalidY.image("left_ptr", 24) == nullptr);
+  CHECK(invalidY.image("left_ptr", 24) == std::nullopt);
   CHECK(!invalidY.xwaylandImage("left_ptr", 24));
 
   writeFile(
@@ -411,9 +642,9 @@ UMBRIEL_TEST(cursorSvgThemeRejectsNonFiniteHotspots) {
       "[cursor.left_ptr]\nhotspot_x = nan\nhotspot_y = 0.0\n"
   );
   umbriel::SvgCursorTheme invalidOverride(dir.string());
-  const auto* image = invalidOverride.image("left_ptr", 24);
-  CHECK(image != nullptr);
-  if (image != nullptr) {
+  auto image = invalidOverride.image("left_ptr", 24);
+  CHECK(image != std::nullopt);
+  if (image != std::nullopt) {
     CHECK_EQ(image->hotspotX, 6);
     CHECK_EQ(image->hotspotY, 12);
   }
@@ -439,28 +670,28 @@ UMBRIEL_TEST(cursorSvgThemeScalesFromLogicalSizeRatherThanViewBox) {
   );
 
   umbriel::SvgCursorTheme theme(dir.string());
-  const auto* small = theme.image("small", 24);
-  CHECK(small != nullptr);
-  if (small != nullptr) {
+  auto small = theme.image("small", 24);
+  CHECK(small != std::nullopt);
+  if (small != std::nullopt) {
     CHECK_EQ(small->pixelWidth, 96);
     CHECK_EQ(small->pixelHeight, 96);
     CHECK_EQ(small->hotspotX, 12);
   }
-  const auto* larger = theme.image("small", 48);
-  CHECK(larger != nullptr);
-  if (larger != nullptr) {
+  auto larger = theme.image("small", 48);
+  CHECK(larger != std::nullopt);
+  if (larger != std::nullopt) {
     CHECK_EQ(larger->pixelHeight, 192);
     CHECK_EQ(larger->hotspotX, 24);
   }
-  const auto* capped = theme.image("small", 512);
-  CHECK(capped != nullptr);
-  if (capped != nullptr) {
+  auto capped = theme.image("small", 512);
+  CHECK(capped != std::nullopt);
+  if (capped != std::nullopt) {
     CHECK_EQ(capped->pixelHeight, 256);
     CHECK_EQ(capped->hotspotX, 256);
   }
-  const auto* wide = theme.image("wide", 48);
-  CHECK(wide != nullptr);
-  if (wide != nullptr) {
+  auto wide = theme.image("wide", 48);
+  CHECK(wide != std::nullopt);
+  if (wide != std::nullopt) {
     CHECK_EQ(wide->pixelWidth, 256);
     CHECK_EQ(wide->pixelHeight, 128);
     CHECK_EQ(wide->hotspotX, 48);
@@ -480,17 +711,17 @@ UMBRIEL_TEST(cursorSvgThemeKeepsEdgeHotspotsAtCappedSizes) {
   );
 
   umbriel::SvgCursorTheme scalable(dir.string());
-  const auto* image = scalable.image("left_ptr", 65);
-  CHECK(image != nullptr);
-  if (image != nullptr) {
+  auto image = scalable.image("left_ptr", 65);
+  CHECK(image != std::nullopt);
+  if (image != std::nullopt) {
     CHECK_EQ(image->hotspotX, 64);
     CHECK_EQ(image->hotspotY, 64);
   }
   std::filesystem::remove_all(dir / "cursors_scalable");
   umbriel::SvgCursorTheme flat(dir.string());
   image = flat.image("arrow", 65);
-  CHECK(image != nullptr);
-  if (image != nullptr) {
+  CHECK(image != std::nullopt);
+  if (image != std::nullopt) {
     CHECK_EQ(image->hotspotX, 64);
     CHECK_EQ(image->hotspotY, 64);
   }
@@ -512,21 +743,21 @@ UMBRIEL_TEST(cursorSvgThemeFrameSequence) {
   umbriel::SvgCursorTheme theme(dir.string());
   CHECK(theme.valid());
 
-  const auto* first = theme.image("spin", 24);
-  CHECK(first != nullptr);
+  auto first = theme.image("spin", 24);
+  CHECK(first != std::nullopt);
   CHECK_EQ(first->frameCount, 2);
   CHECK_EQ(first->frame, 0);
   CHECK_EQ(first->frameDelayMs, 50);
 
-  const auto* second = theme.imageFrame("spin", 24, 1);
-  CHECK(second != nullptr);
+  auto second = theme.imageFrame("spin", 24, 1);
+  CHECK(second != std::nullopt);
   CHECK_EQ(second->frame, 1);
   CHECK_EQ(second->frameDelayMs, 150);
   CHECK(second->buffer != first->buffer); // distinct frame renders
 
   // Out-of-range frames clamp; hotspot is shared across frames.
-  const auto* clamped = theme.imageFrame("spin", 24, 99);
-  CHECK(clamped != nullptr);
+  auto clamped = theme.imageFrame("spin", 24, 99);
+  CHECK(clamped != std::nullopt);
   CHECK_EQ(clamped->frame, 1);
   CHECK_EQ(clamped->hotspotX, first->hotspotX);
 
@@ -546,7 +777,7 @@ UMBRIEL_TEST(cursorSvgThemeRejectsBadFrames) {
 
   umbriel::SvgCursorTheme theme(dir.string());
   CHECK(theme.valid());
-  CHECK(theme.image("evil", 24) == nullptr);
+  CHECK(theme.image("evil", 24) == std::nullopt);
 
   std::filesystem::remove_all(dir);
 }
@@ -563,8 +794,8 @@ UMBRIEL_TEST(cursorSvgThemeFrameDefaultDelay) {
   );
 
   umbriel::SvgCursorTheme theme(dir.string());
-  const auto* image = theme.image("spin", 24);
-  CHECK(image != nullptr);
+  auto image = theme.image("spin", 24);
+  CHECK(image != std::nullopt);
   CHECK_EQ(image->frameCount, 2);
   CHECK_EQ(image->frameDelayMs, 100); // kDefaultFrameDelayMs
 
@@ -597,22 +828,27 @@ UMBRIEL_TEST(cursorSvgThemeScalableLayout) {
   umbriel::SvgCursorTheme theme(dir.string());
   CHECK(theme.valid());
 
-  const auto* arrow = theme.image("left_ptr", 24);
-  CHECK(arrow != nullptr);
+  auto arrow = theme.image("left_ptr", 24);
+  CHECK(arrow != std::nullopt);
   CHECK_EQ(arrow->frameCount, 1);
   CHECK_EQ(arrow->pixelHeight, 96);
   // hotspot 2/24 normalized -> 8 of 96 texture px scaled back to logical 24.
   CHECK_EQ(arrow->hotspotX, 2);
 
-  const auto* alias = theme.image("default", 24);
-  CHECK(alias != nullptr);
+  auto alias = theme.image("default", 24);
+  CHECK(alias != std::nullopt);
 
-  const auto* animated = theme.image("wait", 24);
-  CHECK(animated != nullptr);
+  auto animated = theme.image("wait", 24);
+  CHECK(animated != std::nullopt);
   CHECK_EQ(animated->frameCount, 3);
   CHECK_EQ(animated->frameDelayMs, 250);
-  CHECK_EQ(theme.imageFrame("wait", 24, 1)->frameDelayMs, 100);
-  CHECK_EQ(theme.imageFrame("wait", 24, 2)->frameDelayMs, 70);
+  const auto second = theme.imageFrame("wait", 24, 1);
+  const auto third = theme.imageFrame("wait", 24, 2);
+  CHECK(second.has_value() && third.has_value());
+  if (second && third) {
+    CHECK_EQ(second->frameDelayMs, 100);
+    CHECK_EQ(third->frameDelayMs, 70);
+  }
 
   std::filesystem::remove_all(dir);
 }
@@ -634,9 +870,9 @@ UMBRIEL_TEST(cursorSvgThemeRejectsInvalidScalableDelays) {
   umbriel::SvgCursorTheme theme(dir.string());
   const int expected[] = {100, 100, 100, 100, 250, 2147483647};
   for (int frame = 0; frame < 6; ++frame) {
-    const auto* image = theme.imageFrame("wait", 24, frame);
-    CHECK(image != nullptr);
-    if (image != nullptr) {
+    auto image = theme.imageFrame("wait", 24, frame);
+    CHECK(image != std::nullopt);
+    if (image != std::nullopt) {
       CHECK_EQ(image->frameDelayMs, expected[frame]);
     }
   }
@@ -661,17 +897,17 @@ UMBRIEL_TEST(cursorSvgThemeScalableNominalSizeAndFrameHotspots) {
   );
 
   umbriel::SvgCursorTheme theme(dir.string());
-  const auto* first = theme.image("default", 24);
-  CHECK(first != nullptr);
-  if (first != nullptr) {
+  auto first = theme.image("default", 24);
+  CHECK(first != std::nullopt);
+  if (first != std::nullopt) {
     CHECK_EQ(first->pixelWidth, 128);
     CHECK_EQ(first->pixelHeight, 64);
     CHECK_EQ(first->hotspotX, 28);
     CHECK_EQ(first->hotspotY, 6);
   }
-  const auto* second = theme.imageFrame("default", 24, 1);
-  CHECK(second != nullptr);
-  if (second != nullptr) {
+  auto second = theme.imageFrame("default", 24, 1);
+  CHECK(second != std::nullopt);
+  if (second != std::nullopt) {
     CHECK_EQ(second->pixelWidth, 96);
     CHECK_EQ(second->pixelHeight, 144);
     CHECK_EQ(second->hotspotX, 4);
@@ -685,9 +921,9 @@ UMBRIEL_TEST(cursorSvgThemeScalableNominalSizeAndFrameHotspots) {
     CHECK_EQ(xwayland->hotspotX, 28);
     CHECK_EQ(xwayland->hotspotY, 6);
   }
-  const auto* scaled = theme.image("default", 48);
-  CHECK(scaled != nullptr);
-  if (scaled != nullptr) {
+  auto scaled = theme.image("default", 48);
+  CHECK(scaled != std::nullopt);
+  if (scaled != std::nullopt) {
     CHECK_EQ(scaled->pixelWidth, 256);
     CHECK_EQ(scaled->pixelHeight, 128);
     CHECK_EQ(scaled->hotspotX, 56);
@@ -704,9 +940,9 @@ UMBRIEL_TEST(cursorSvgThemeScalableNominalSizeAndFrameHotspots) {
 
   writeFile(dir / "theme.toml", "[cursor.default]\nhotspot_x = 0.5\nhotspot_y = 0.5\n");
   umbriel::SvgCursorTheme overridden(dir.string());
-  const auto* overrideFrame = overridden.imageFrame("default", 24, 1);
-  CHECK(overrideFrame != nullptr);
-  if (overrideFrame != nullptr) {
+  auto overrideFrame = overridden.imageFrame("default", 24, 1);
+  CHECK(overrideFrame != std::nullopt);
+  if (overrideFrame != std::nullopt) {
     CHECK_EQ(overrideFrame->hotspotX, 12);
     CHECK_EQ(overrideFrame->hotspotY, 18);
   }

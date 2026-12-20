@@ -76,6 +76,8 @@ If `backend` is omitted, Umbriel uses Xcursor. With `backend = "svg"`, `theme` i
 
 On the `feat/cursor-platform` development branch, SVG support is experimental. SVG files are limited to 1 MiB and rendered images to 1024 pixels per side (the normal cursor path retains its 256-pixel supersampling cap). Missing or failed images use Xcursor. If the SVG helper fails or times out, cached images remain usable; uncached images and failed animation frames fall back to Xcursor until a successful `config-reload`. Reloading retries even if the settings have not changed. Linux pidfd support is required for the helper; unavailable support also falls back to Xcursor. See the [implementation record](../design/cursor-image-effects.md#svg-worker-isolation) for validation and remaining work.
 
+Theme loading also has fixed resource limits: 512 cursor names, 256 frames per cursor, 4096 total frame references, 16 MiB of SVG source storage, and 4 MiB of metadata (256 KiB per metadata file). Aliases share SVG source storage; each name's frame references and metadata still count. Exceeding a load limit rejects the entire SVG theme and uses Xcursor. Repair the theme and run `config-reload` to retry. Rendered images use a cache limited to 256 entries and 16 MiB; older images are evicted and rendered again when needed. These limits are currently not configurable. The [resource-budget record](../design/cursor-image-effects.md#svg-resource-budgets-and-latency) covers the remaining limits and measurements.
+
 ### Using an existing SVG theme
 
 Point `theme` at an icon theme that ships the KDE/GNOME `cursors_scalable` layout:

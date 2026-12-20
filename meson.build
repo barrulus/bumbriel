@@ -18,6 +18,10 @@ add_project_arguments(
   '-Wno-invalid-offsetof',
   language: 'cpp',
 )
+if get_option('b_sanitize').contains('address')
+  add_project_arguments('-DUMBRIEL_ADDRESS_SANITIZED', language: 'cpp')
+endif
+
 git_program = find_program('git', required: false)
 if git_program.found()
   umbriel_git_revision_h = vcs_tag(
