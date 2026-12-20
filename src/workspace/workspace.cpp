@@ -349,10 +349,8 @@ namespace umbriel {
       wlr_scene_node_reparent(&m_tree->node, m_server->sceneRoots().tree(SceneRoot::Windows));
       wlr_scene_node_reparent(&m_fullscreenTree->node, m_server->sceneRoots().tree(SceneRoot::Fullscreen));
     }
-    for (const auto& view : m_server->views()) {
-      if (view != nullptr && view->workspace() == this) {
-        view->refreshStateRuleEffects();
-      }
+    for (View* view : m_views) {
+      view->refreshStateRuleEffects();
     }
     m_server->scheduleIpcWindowsEvent();
     m_server->scheduleIpcWorkspacesEvent();
@@ -2144,6 +2142,12 @@ namespace umbriel {
       m_motion.pendingPositionSpeed = positionSpeed;
       m_motion.pendingSizeSpeed = sizeSpeed;
     } else {
+      // A motion that no longer waits still owes every frozen view its live frame back: the held snapshots go, and
+      // the views they hid resume drawing, before the new timelines take over.
+      if (m_motion.waiting) {
+        releaseHeldCloseSnapshots();
+        resumeHeldOpeners();
+      }
       m_motion.views = std::move(views);
       m_motion.waiting = false;
       m_motion.pendingPositionSpeed = 0.0;
@@ -3567,11 +3571,9 @@ namespace umbriel {
       changed = true;
     }
     if (changed) {
-      // Position changes can alter rules without moving a window. Include dialogs outside the layout membership.
-      for (const auto& view : m_server->views()) {
-        if (view != nullptr && view->workspace() == this) {
-          view->refreshStateRuleEffects();
-        }
+      // Position changes can alter rules without moving a window; each refresh also covers its attached dialogs.
+      for (View* view : m_views) {
+        view->refreshStateRuleEffects();
       }
       m_server->scheduleIpcWorkspacesEvent();
     }

@@ -105,6 +105,7 @@ namespace umbriel {
     ScreenCastFollowOutput,
     ScreenCastFollowStop,
     KeyboardLayoutNext,
+    KeyboardLayoutSet,
     ShortcutsInhibitToggle,
     LayoutScrollDrag,
     LayoutScrollLeft,
@@ -230,10 +231,23 @@ namespace umbriel {
     WorkspaceArrange,
     WorkspaceReturnHome,
     SpawnFloating,
+    ScreenshotOutput,
+    ScreenshotAll,
+    ScreenshotWindow,
+    ScreenshotRegion,
     Count,
   };
 
   // Action payloads. Exactly one is valid for a given action, so they live in a variant.
+  struct ScreenshotArg {
+    std::string output;
+    std::string pipe;
+    bool valid() const {
+      return !pipe.contains('\0') && (pipe.empty() || pipe.find_first_not_of(" \t\r\n") != std::string::npos);
+    }
+    bool operator==(const ScreenshotArg&) const = default;
+  };
+
   struct SpawnArg {
     std::string command;
     bool operator==(const SpawnArg&) const = default;
@@ -326,9 +340,9 @@ namespace umbriel {
     ColumnDisplay display = ColumnDisplay::Normal;
     bool operator==(const ColumnDisplayArg&) const = default;
   };
-  struct TabIndexArg {
+  struct IndexArg {
     int index = 1; // counted from 1, or from the end when negative
-    bool operator==(const TabIndexArg&) const = default;
+    bool operator==(const IndexArg&) const = default;
   };
   struct QuitArg {
     bool skipConfirmation = false;
@@ -372,9 +386,9 @@ namespace umbriel {
   };
 
   using KeybindPayload = std::variant<
-      std::monostate, SpawnArg, SubmapArg, FractionArg, WorkspaceArg, OutputArg, ScratchpadArg, WindowIdArg,
-      LayoutModeArg, ArrangeLayoutArg, ColumnDisplayArg, TabIndexArg, QuitArg, OverviewModeArg, EffectWindowArg,
-      EffectScreenArg, EffectCursorArg, SdrWhiteArg, WindowMoveToArg, WindowMoveByArg, WindowRegionArg,
+      std::monostate, SpawnArg, ScreenshotArg, SubmapArg, FractionArg, WorkspaceArg, OutputArg, ScratchpadArg,
+      WindowIdArg, LayoutModeArg, ArrangeLayoutArg, ColumnDisplayArg, IndexArg, QuitArg, OverviewModeArg,
+      EffectWindowArg, EffectScreenArg, EffectCursorArg, SdrWhiteArg, WindowMoveToArg, WindowMoveByArg, WindowRegionArg,
       WorkspaceMoveToOutputArg, WorkspaceReturnHomeArg>;
 
   struct Keybind {
@@ -424,6 +438,8 @@ namespace umbriel {
 
   enum class ActionArgKind : uint8_t {
     None,
+    Screenshot,
+    ScreenshotOutput,
     Command,
     Submap,
     Fraction,
@@ -442,7 +458,7 @@ namespace umbriel {
     ArrangeLayout,
     WindowRegion,
     ColumnDisplay,
-    TabIndex,
+    Index,
     SkipConfirmation,
     OverviewMode,
     WindowEffectSet,
@@ -515,12 +531,14 @@ namespace umbriel {
   inline constexpr std::string_view kActionFlagCreateWord = "--create";
   inline constexpr std::string_view kActionFlagPullWord = "--pull";
   inline constexpr std::string_view kActionFlagAllWord = "--all";
+  inline constexpr std::string_view kActionFlagPipeWord = "--pipe";
   inline constexpr unsigned kActionFlagOutput = 1U << 0;
   inline constexpr unsigned kActionFlagWindow = 1U << 1;
   inline constexpr unsigned kActionFlagIndex = 1U << 2;
   inline constexpr unsigned kActionFlagCreate = 1U << 3;
   inline constexpr unsigned kActionFlagPull = 1U << 4;
   inline constexpr unsigned kActionFlagAll = 1U << 5;
+  inline constexpr unsigned kActionFlagPipe = 1U << 6;
   unsigned actionAllowedFlags(ActionArgKind kind);
   // The mask a flag word selects, or 0 when the word is no argument flag. The inverse of the words above.
   unsigned actionFlagMask(std::string_view word);

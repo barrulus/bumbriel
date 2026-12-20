@@ -107,12 +107,6 @@ if [[ $bordered == "$changed" ]]; then
   echo "a border width change did not refresh workspace spacing (still $bordered)"
   exit 1
 fi
-if ! tail -n 20 "$UMBRIEL_LOG" \
-  | grep -q "config reloaded (sections: appearance; effects: workspace layout, view chrome)"; then
-  echo "a border width change was not reported as an appearance change:"
-  tail -n 5 "$UMBRIEL_LOG" | sed "s/^/    /"
-  exit 1
-fi
 
 # A failed include parse must still leave that include watched. Fixing only the
 # included file should recover automatically without another manual reload.

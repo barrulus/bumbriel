@@ -19,12 +19,14 @@
 #include "input/seat.h"
 #include "input/text_input.h"
 #include "layer/layer_surface.h"
+#include "lock/locked_hint.h"
 #include "lock/session_lock.h"
 #include "output/output.h"
 #include "overview/overview.h"
 #include "scene/color.h"
 #include "scene/effect_registry.h"
 #include "scene/hint_rect.h"
+#include "scene/update_batch.h"
 #include "server/activation.h"
 #include "server/allocator.h"
 #include "server/backend_manager.h"
@@ -35,11 +37,13 @@
 #include "server/drm_lease.h"
 #include "server/ipc.h"
 #include "server/keyboards.h"
+#include "server/output_region_capture_protocol.h"
 #include "server/overlays.h"
 #include "server/permissions.h"
 #include "server/pointer_devices.h"
 #include "server/switches.h"
 #include "server/syncobj_acquire_barrier.h"
+#include "server/syncobj_bufferless_commit.h"
 #include "server/syncobj_superseded_release.h"
 #include "server/syncobj_unmap_release.h"
 #include "server/tablet_devices.h"
@@ -130,6 +134,7 @@ namespace umbriel {
       bool advertisePrimarySelection = true;
       // Resolved on first use: security-context metadata is attached after the client-created signal.
       std::optional<std::vector<std::string>> securityContextGlobals;
+      std::optional<bool> advertiseScreenshots;
     };
 
     void onClientGlobalPolicyDestroy(wl_listener* listener, void* /*data*/) {
@@ -174,6 +179,12 @@ namespace umbriel {
       // it is bound, so each client's decisions must remain stable for its
       // entire connection.
       ClientGlobalPolicy* policy = clientGlobalPolicy(client);
+      if (interfaceName == "umbriel_screenshot_manager_v1") {
+        if (!policy->advertiseScreenshots.has_value()) {
+          policy->advertiseScreenshots = ScreenshotProtocol::visible(*server, client);
+        }
+        return *policy->advertiseScreenshots;
+      }
       if (const wlr_security_context_v1_state* context = server->clientSecurityContext(client);
           context != nullptr && !isAllowedSecurityContextGlobal(interfaceName)) {
         // Nested contexts stay blocked unconditionally: per-app grants are only
@@ -326,6 +337,7 @@ namespace umbriel {
     self = wl_container_of(listener, self, m_sessionActive);
     self->updateDrmLeaseState();
     if (!self->m_session->active) {
+      self->m_screenshots.cancel();
       self->m_permissions->failGlobalShortcuts();
       if (self->m_globalShortcuts != nullptr) {
         self->m_globalShortcuts->suspend();
@@ -381,9 +393,7 @@ namespace umbriel {
   }
 
   Server::Server() : m_effects(*this) {
-    m_nested = std::getenv("WAYLAND_DISPLAY") != nullptr
-        || std::getenv("WAYLAND_SOCKET") != nullptr
-        || std::getenv("DISPLAY") != nullptr;
+    m_nested = nestedSession();
 
     m_display = wl_display_create();
     if (m_display == nullptr) {
@@ -450,6 +460,10 @@ namespace umbriel {
     resolveEffectSlot(m_cursorEffectSlot, EffectKind::Cursor);
     effectRegistry().prepare(m_renderer);
     m_compositor = wlr_compositor_create(m_display, 6, m_renderer);
+    if (explicitSync) {
+      // First, so later surface hooks see the commit without its sync points.
+      m_syncobjBufferlessCommit = std::make_unique<SyncobjBufferlessCommit>(m_compositor);
+    }
     m_dmabufImplicitBarrier = std::make_unique<DmabufImplicitBarrier>(m_compositor);
     if (explicitSync) {
       m_syncobjAcquireBarrier = std::make_unique<SyncobjAcquireBarrier>(m_compositor);
@@ -633,6 +647,7 @@ namespace umbriel {
     wl_signal_add(&m_shortcutsInhibitManager->events.new_inhibitor, &m_newShortcutsInhibitor);
 
     wlr_screencopy_manager_v1_create(m_display);
+    m_screenshots.initialize(*this);
     wlr_ext_output_image_capture_source_manager_v1_create(m_display, 1);
     wlr_ext_image_copy_capture_manager_v1* imageCopyManager =
         wlr_ext_image_copy_capture_manager_v1_create(m_display, 1);
@@ -642,6 +657,7 @@ namespace umbriel {
     m_newImageCopySession.notify = onNewImageCopySession;
     wl_signal_add(&imageCopyManager->events.new_session, &m_newImageCopySession);
     m_captureScaleProtocol = std::make_unique<CaptureScaleProtocol>(*this);
+    m_outputRegionCaptureProtocol = std::make_unique<OutputRegionCaptureProtocol>(*this);
     m_toplevelIconProtocol = std::make_unique<ToplevelIconProtocol>(m_display);
 
     // Create the manager so apply/test listeners stay wired, but leave heads empty (see updateOutputManagerConfig).
@@ -660,12 +676,14 @@ namespace umbriel {
     wl_signal_add(&m_outputLayout->events.change, &m_outputLayoutChange);
     m_seat = std::make_unique<Seat>(*this);
     m_tabletDevices = std::make_unique<TabletDevices>(*this);
-    m_layerKeyboardFocusChange.notify = onLayerKeyboardFocusChange;
-    wl_signal_add(&m_seat->wlr()->keyboard_state.events.focus_change, &m_layerKeyboardFocusChange);
     m_inputMethodRelay = std::make_unique<InputMethodRelay>(*this);
     m_keyboards = std::make_unique<Keyboards>(*this);
     m_gestures = std::make_unique<Gestures>(*this);
     m_overview = std::make_unique<Overview>(*this);
+    // Focus drives both the advertised layer list and pointer constraints. Register after the components those
+    // handlers touch so an early focus event cannot observe a half-built server.
+    m_keyboardFocusChange.notify = onKeyboardFocusChange;
+    wl_signal_add(&m_seat->wlr()->keyboard_state.events.focus_change, &m_keyboardFocusChange);
     updateSeatCapabilities();
 
     m_newOutput.notify = onNewOutput;
@@ -739,6 +757,7 @@ namespace umbriel {
   }
 
   Server::~Server() {
+    m_screenshots.cancel();
     m_stopping = true;
     updateDrmLeaseState();
     if (m_globalShortcuts != nullptr) {
@@ -747,6 +766,7 @@ namespace umbriel {
     }
     m_inputCapture.reset();
     m_captureScaleProtocol.reset();
+    m_outputRegionCaptureProtocol.reset();
     if (m_sessionActive.link.next != nullptr) {
       wl_list_remove(&m_sessionActive.link);
     }
@@ -806,7 +826,7 @@ namespace umbriel {
     wl_list_remove(&m_outputLayoutChange.link);
     wl_list_remove(&m_rendererLost.link);
     wl_list_remove(&m_toplevelCaptureRequest.link);
-    wl_list_remove(&m_layerKeyboardFocusChange.link);
+    wl_list_remove(&m_keyboardFocusChange.link);
     // Scratchpad workspaces reference their output's group and their windows; park them while both still exist.
     if (m_scratchpadManager != nullptr) {
       for (const auto& output : m_outputs) {
@@ -820,6 +840,7 @@ namespace umbriel {
     m_closeSnapshots.clear();
     m_overview.reset();
     m_sessionLock.reset();
+    m_lockedHint.reset();
     m_layerSurfaces.clear();
     m_focus.cancelHoverRaise();
     m_registry.clear();
@@ -870,6 +891,7 @@ namespace umbriel {
     m_syncobjAcquireBarrier.reset();
     m_syncobjUnmapRelease.reset();
     m_syncobjSupersededRelease.reset();
+    m_syncobjBufferlessCommit.reset();
     // Ipc and portal teardown above can still report screen cast and approval changes.
     m_permissions.reset();
     // Chrome components destroy scene nodes in their destructors, so they must go before the scene tree does; otherwise
@@ -1127,6 +1149,9 @@ namespace umbriel {
         }
       }
     }
+    if (!m_nested && m_session != nullptr && m_backendManager->native()) {
+      m_lockedHint = std::make_unique<LockedHint>(loop);
+    }
     applyConfiguredEnvironment();
 
     // Initial libinput switch events are dispatched synchronously inside
@@ -1301,22 +1326,7 @@ namespace umbriel {
     close(resultPipe[1]);
   }
 
-  uint32_t Server::modKey() const {
-    if (!config().general.modKey) {
-      return m_nested ? WLR_MODIFIER_ALT : WLR_MODIFIER_LOGO;
-    }
-    switch (*config().general.modKey) {
-    case ModifierKey::Super:
-      return WLR_MODIFIER_LOGO;
-    case ModifierKey::Alt:
-      return WLR_MODIFIER_ALT;
-    case ModifierKey::Control:
-      return WLR_MODIFIER_CTRL;
-    case ModifierKey::Shift:
-      return WLR_MODIFIER_SHIFT;
-    }
-    return WLR_MODIFIER_LOGO;
-  }
+  uint32_t Server::modKey() const { return config().general.modMask(); }
 
   std::string_view Server::modKeyName() const {
     if (!config().general.modKey) {
@@ -1356,7 +1366,8 @@ namespace umbriel {
   }
 
   void Server::spawn(
-      const char* command, const char* description, bool withActivationToken, bool floating, std::string_view scratchpad
+      const char* command, const char* description, bool withActivationToken, bool floating,
+      std::string_view scratchpad, int stdinFd
   ) {
     if (m_socketName.empty()) {
       kLog.error("cannot spawn before the Wayland socket exists");
@@ -1400,12 +1411,16 @@ namespace umbriel {
     if (pid == 0) {
       resetChildSignalState();
       restoreFileDescriptorLimit();
+      if (stdinFd >= 0 && dup2(stdinFd, STDIN_FILENO) < 0) {
+        _exit(1);
+      }
       if (scopeRequired
           && (!closeChildFileDescriptors() || !restoreSystemdControlEnvironment(m_systemdControlEnvironment))) {
         _exit(1);
       }
       setenv("WAYLAND_DISPLAY", m_socketName.c_str(), 1);
       unsetenv("WAYLAND_SOCKET");
+      // The input emulation endpoint is for Xwayland only.
       unsetenv("LIBEI_SOCKET");
       if (m_xwayland != nullptr) {
         setenv("DISPLAY", m_xwayland->displayName(), 1);
@@ -1482,7 +1497,8 @@ namespace umbriel {
   Server::CloseSnapshot::CloseSnapshot(
       Server& server, CloseSnapshotId id, Output* output, wlr_scene_tree* tree, wlr_scene_tree* content,
       std::vector<BorderSnapshot> borders, const wlr_box& box, int durationMs, const AnimationCurve& curve,
-      std::string_view style, double scale, AnimationEvent event, ShadowSnapshot shadow, int topExtension, bool held
+      std::string_view style, double scale, AnimationEvent event, ShadowSnapshot shadow, const ChromeFrame& frame,
+      bool held
   )
       : m_server(&server), m_id(id), m_tree(tree), m_content(content != nullptr ? content : tree), m_output(output),
         m_captured(box), m_canvasX(tree->node.x), m_canvasY(tree->node.y), m_borders(std::move(borders)),
@@ -1512,10 +1528,12 @@ namespace umbriel {
       m_capturedShadowPresentation = localPresentation(&m_shadow.tree->node);
     }
 
-    m_topExtension = topExtension;
+    m_frame = frame;
     m_event = event;
     m_blurBackground =
         output != nullptr && tree->node.parent == output->layerTree(ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND);
+    // Retained until destruction so pruning the last runtime root on reload
+    // cannot drop the capture exclusion this closing copy still needs.
     const fx_effect_requirements requirements = wlr_scene_node_effect_requirements(&tree->node);
     m_retainedPersistent = requirements.persistent;
     m_retainedInPlace = requirements.in_place;
@@ -1630,13 +1648,22 @@ namespace umbriel {
     const int outerWidth = static_cast<int>(std::lround(captured.outerWidth * ringScale));
     const int radius = static_cast<int>(std::lround(captured.cornerRadius * ringScale));
     const int padding = static_cast<int>(std::lround(captured.padding * ringScale));
-    const int top = m_captured.height > 0
-        ? static_cast<int>(std::lround(static_cast<double>(m_topExtension) * height / m_captured.height))
-        : 0;
-    BorderRing ring = makeBorderRing(width, height + top, radius, innerWidth, outerWidth, padding);
-    ring.box.y -= top;
+    const auto shrunk = [](int value, int extent, int captured) {
+      return captured > 0 ? static_cast<int>(std::lround(static_cast<double>(value) * extent / captured)) : 0;
+    };
+    ChromeFrame frame = m_frame;
+    frame.extension = {
+        .top = shrunk(m_frame.extension.top, height, m_captured.height),
+        .bottom = shrunk(m_frame.extension.bottom, height, m_captured.height),
+        .left = shrunk(m_frame.extension.left, width, m_captured.width),
+        .right = shrunk(m_frame.extension.right, width, m_captured.width),
+    };
+    const BorderRing ring = makeFrameRing(width, height, frame, radius, innerWidth, outerWidth, padding);
     const bool ringVisible = innerWidth + outerWidth > 0;
-    wlr_box treeClip = m_borders.empty() || !ringVisible ? wlr_box{0, -top, width, height + top} : ring.box;
+    const FrameExtension wrapped = frame.borderExtension();
+    wlr_box treeClip = m_borders.empty() || !ringVisible
+        ? wlr_box{-wrapped.left, -wrapped.top, width + wrapped.left + wrapped.right, height + wrapped.top + wrapped.bottom}
+        : ring.box;
     // A frozen drag deformation draws past the box by its slot's expand.
     const int expand = wlr_scene_node_animation_expand(&m_tree->node);
     treeClip = {treeClip.x - expand, treeClip.y - expand, treeClip.width + 2 * expand, treeClip.height + 2 * expand};
@@ -1771,6 +1798,7 @@ namespace umbriel {
     m_visible = visible;
     m_fractionalOffsetX = fractionalOffsetX;
     m_fractionalOffsetY = fractionalOffsetY;
+    const SceneUpdateBatch batch(m_server->scene());
     applyPresentation();
   }
 
@@ -1803,6 +1831,7 @@ namespace umbriel {
     m_fadeMultiplier = multiplier;
     // A held snapshot shows its captured frame unchanged.
     if (!m_held) {
+      const SceneUpdateBatch batch(m_server->scene());
       applyOpacity();
     }
   }
@@ -1872,6 +1901,8 @@ namespace umbriel {
     if (!movedAlpha && !movedSlide) {
       return false;
     }
+    // The snapshot and its background blur need only one visibility walk.
+    const SceneUpdateBatch batch(m_server->scene());
     applyOpacity();
     applyPresentation();
     if (m_blurBackground && m_output != nullptr) {
@@ -2091,7 +2122,8 @@ namespace umbriel {
 
   CloseSnapshotId Server::animateCloseSnapshot(
       Output* output, wlr_scene_tree* tree, wlr_scene_tree* content, std::vector<BorderSnapshot> borders,
-      const wlr_box& box, std::optional<CloseSnapshotOverrides> overrides, ShadowSnapshot shadow, int topExtension
+      const wlr_box& box, std::optional<CloseSnapshotOverrides> overrides, ShadowSnapshot shadow,
+      const ChromeFrame& frame
   ) {
     int durationMs = 0;
     AnimationCurve curve{.easing = Easing::Snappy};
@@ -2128,7 +2160,7 @@ namespace umbriel {
     const CloseSnapshotId id = m_nextCloseSnapshotId++;
     auto snapshot = std::make_unique<CloseSnapshot>(
         *this, id, output, tree, content, std::move(borders), box, durationMs, curve, style, scale,
-        overrides ? overrides->event : AnimationEvent::WindowsOut, shadow, topExtension, overrides && overrides->held
+        overrides ? overrides->event : AnimationEvent::WindowsOut, shadow, frame, overrides && overrides->held
     );
     registerAnimatable(snapshot.get());
     m_closeSnapshots.push_back(std::move(snapshot));
