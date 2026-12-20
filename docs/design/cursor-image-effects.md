@@ -1,6 +1,6 @@
 # Cursor platform: image sampling, live effects and scalable themes
 
-Status: proposed design, researched on 2026-12-20. No cursor implementation changes have been made for this investigation.
+Status: experimental implementation branch `feat/cursor-platform`, started on 2026-12-20. The SVG provider is ported from Mathew-D's contribution; shared cursor-image sampling and live effects remain proposed. See the implementation record below for validation and blockers.
 
 Build a tested cursor-image foundation that supports both read-only trails and effects on the live cursor. Keep cursor ownership and input policy centralized, with image acquisition, visual transformation and hardware/software presentation as explicit responsibilities. Establish pixel, lifecycle and performance tests first; then deliver each feature independently on that foundation.
 
@@ -210,7 +210,7 @@ The existing `build-debug` passed seven selected tests during research, but cach
 
 - **7/7 selected Meson tests passed, zero skips:** `cursor-plane-pace`, `xcursor-matcher`, `effects-uniforms`, `effects-output-effects`, `capture-pacing`, `readback-linear-target`, and `readback-linear-shm-capture`.
 - **13/13 selected compositor checks passed:** the filters in the command below cover cursor trail/screen effects, hidden constraints/hover, typing with held buttons/warps, modifier restoration, title-bar dragging, Xwayland promotion, overview cursor resolution, capture pacing, renderer recovery and screenshot regions. The harness completed in 9.09 seconds with two workers.
-- The plan was checked with the repository's Markdown formatter. No production code or test source changed, and no commits or PRs were created by this investigation.
+- At this research baseline, the plan was checked with the repository's Markdown formatter and no production code or test source had changed. Implementation started afterward, as recorded below.
 
 Local build output is in `/tmp/bumbriel-cursor-research/build.log`; structured test results are in `build-cursor-baseline/meson-logs/testlog.json`. These files are local evidence, not durable repository artifacts. The summary and reproduction commands here are the retained record. The existing build directory was also rebuilt during investigation; use the fresh directory for the stated dependency baseline.
 
@@ -232,4 +232,76 @@ nix develop --command bash tests/harness/check.sh build-cursor-baseline/umbriel 
   overview/card_close_button render/renderer_recovery render/screenshot_region -j 2
 ```
 
-These are baseline checks of existing behavior. They do not establish correctness of the proposed image cache, live sprite processing, motion behaviors or theme loaders, their cost, or live DRM-plane behavior. The expanded plan adds documentation only; those features have not been implemented or tested by this investigation. No feature PR should be called ready until its new assertions, clean-upstream run, and relevant native evidence are recorded alongside this baseline.
+These are baseline checks of existing behavior. They do not establish correctness of the proposed image cache, live sprite processing, motion behaviors or theme loaders, their cost, or live DRM-plane behavior. No feature PR should be called ready until its new assertions, clean-upstream run, and relevant native evidence are recorded alongside this baseline.
+
+## Implementation starting point: SVG provider
+
+Branch `feat/cursor-platform` starts from fork commit `49c5bee3`. Commit `02e0c3cb` ports Mathew-D's `50e4ad67ba52c5be52eb60d41b841c258ad95d9b` with the original authorship and cherry-pick attribution. Cursor image selection and SVG animation now live in `cursor_image.cpp`, preserving the newer declarative ownership paths. Dependency changes use the fork's Meson/Nix setup and existing CI workflows. Xcursor remains the default.
+
+This is an experimental baseline, not an upstream-ready SVG PR. The next SVG change should isolate parsing/rasterization in an exec'd helper with bounded requests, failure recovery and compositor-owned image buffers. Keep that change reviewable separately from this port. Do not solve it by adding background threads to the compositor or relying on freeing an `RsvgHandle` to stop librsvg workers.
+
+The concrete blocker is reproducible with pinned librsvg **2.63.4**: a standalone process has **1 thread before parsing, 1 after parsing, 25 after rendering Gaussian blur, and 25 after releasing the handle and Cairo objects** on this machine. The exact worker count depends on the environment. This proves persistent library-created threads, not a reproduced spawn deadlock; it invalidates assuming direct filtered SVG rendering preserves the single-threaded process required by the documented spawn implementation.
+
+Before proposing the SVG feature upstream:
+
+- Isolate librsvg work and prove the compositor gains no raster worker threads; exercise spawning applications after rendering filtered artwork, worker failure and shutdown.
+- Bound file sizes, animation/frame counts, raster allocations (including Xwayland), aggregate cache memory and helper execution time. Review reload and failed-frame fallback.
+- Add pixel integration coverage for animated ownership changes, hide/show, reload and mixed output scales; validate native hardware/software cursor presentation and capture. The imported loader tests read pixels, while its compositor check chiefly observes geometry and state.
+- Run the extracted feature on clean upstream and record the remaining native evidence before opening its feature PR. The shared-image and live-effects stages in this plan remain separate work.
+
+Validation of the port used a fresh `build-cursor-platform` with wlroots **0.20.3**, librsvg **2.63.4**, C++23, debug assertions, harness support and warnings as errors:
+
+- Build of the compositor, harness clients and unit-test targets passed.
+- All **10 selected Meson targets** passed, with no skips: the seven baseline targets above plus `cursor-svg-theme` (17 cases), `config-load` and `config-schema`.
+- The full Meson suite then passed: **205 targets, zero failures and zero skips**, using `just test cursor-platform`.
+- All **15 selected compositor checks** passed in 10.02 seconds: the baseline filters above plus `input/svg_cursor` and `protocol/xwayland_xsettings`. The existing Xwayland promotion check now also exercises the SVG provider.
+- Negative control: the new `input/svg_cursor` check failed against the pre-feature `build-cursor-baseline/umbriel` because the expected SVG image geometry never appeared (5.60 seconds). This establishes detection of the absent provider; it is not a negative control for every imported unit assertion.
+- Source/document formatting, workflow checks (13 script tests) and the source dependency baseline passed.
+
+Reproduce the implementation checks with the baseline commands above, replacing `build-cursor-baseline` with `build-cursor-platform`, building `umbriel harness-clients unit-tests`, and adding the three Meson targets and two harness filters listed here. Run the full Meson suite with `nix develop --command env NIX_HARDENING_ENABLE= just test cursor-platform` after configuration. Local structured results live in `build-cursor-platform/meson-logs/testlog.json`.
+
+The threading observation can be reproduced independently of Umbriel, inside `nix develop`:
+
+```sh
+cat > /tmp/umbriel-svg-threads.c <<'EOF'
+#include <cairo.h>
+#include <dirent.h>
+#include <librsvg/rsvg.h>
+#include <stdio.h>
+#include <string.h>
+
+static void threads(const char *label) {
+  DIR *dir = opendir("/proc/self/task");
+  if (!dir) return;
+  int count = 0;
+  struct dirent *entry;
+  while ((entry = readdir(dir))) if (entry->d_name[0] != '.') ++count;
+  closedir(dir);
+  printf("%s: %d threads\n", label, count);
+}
+
+int main(void) {
+  const char *svg = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'>"
+    "<defs><filter id='b'><feGaussianBlur stdDeviation='2'/></filter></defs>"
+    "<rect x='6' y='6' width='12' height='12' fill='red' filter='url(#b)'/></svg>";
+  threads("before");
+  GError *error = NULL;
+  RsvgHandle *handle = rsvg_handle_new_from_data((const guint8 *)svg, strlen(svg), &error);
+  if (!handle) return 1;
+  threads("parsed");
+  cairo_surface_t *surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 96, 96);
+  cairo_t *cr = cairo_create(surface);
+  RsvgRectangle viewport = {0, 0, 96, 96};
+  if (!rsvg_handle_render_document(handle, cr, &viewport, &error)) return 2;
+  threads("rendered");
+  cairo_destroy(cr);
+  cairo_surface_destroy(surface);
+  g_object_unref(handle);
+  threads("released");
+  return 0;
+}
+EOF
+cc /tmp/umbriel-svg-threads.c -o /tmp/umbriel-svg-threads \
+  $(pkg-config --cflags --libs librsvg-2.0 cairo)
+/tmp/umbriel-svg-threads
+```

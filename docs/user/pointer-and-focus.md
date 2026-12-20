@@ -74,6 +74,8 @@ hide_on_touch = true
 
 If `backend` is omitted, Umbriel uses Xcursor. With `backend = "svg"`, `theme` is a path to a cursor theme directory. If it contains a `cursors_scalable/` directory, that layout is used; otherwise the directory is scanned for `<name>.svg` files.
 
+On the `feat/cursor-platform` development branch, SVG support is experimental. Filtered SVG rendering creates persistent librsvg threads in the compositor, conflicting with its application-spawning assumptions. Keep Xcursor for normal sessions until rasterization is isolated; see the [implementation record](../design/cursor-image-effects.md#implementation-starting-point-svg-provider) for validation and remaining work.
+
 ### Using an existing SVG theme
 
 Point `theme` at an icon theme that ships the KDE/GNOME `cursors_scalable` layout:
