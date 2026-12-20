@@ -3,7 +3,7 @@
 #include "config/config.h"
 #include "core/log.h"
 #include "input/cursor.h"
-#include "input/cursor_svg.h"
+#include "input/cursor_svg_async.h"
 #include "input/seat.h"
 #include "server/server.h"
 #include "wlr.h"
@@ -179,7 +179,7 @@ namespace umbriel {
     return authenticated;
   }
 
-  void Xwayland::applyCursor(wlr_xcursor_manager* manager, SvgCursorTheme* svgTheme) {
+  void Xwayland::applyCursor(wlr_xcursor_manager* manager, SvgCursorAsync* svgTheme) {
     if (m_wlr != nullptr && svgTheme != nullptr) {
       const auto image = svgTheme->xwaylandImage("default", config().input.cursor.size);
       if (image.has_value() && image->buffer != nullptr) {

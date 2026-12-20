@@ -8,6 +8,7 @@
 #include "core/log.h"
 #include "core/process.h"
 #include "core/scheduling.h"
+#include "input/cursor_svg_async.h"
 #include "input/cursor_svg_worker.h"
 #include "scene/cheatsheet_rows.h"
 #include "server/ipc.h"
@@ -488,6 +489,9 @@ int main(int argc, char** argv) {
   // long-running compositor from fragmenting across per-thread arenas.
   mallopt(M_ARENA_MAX, 2);
 #endif
+  if (argc == 2 && std::strcmp(argv[1], "--cursor-svg-theme-worker") == 0) {
+    return umbriel::runSvgCursorThemeWorker();
+  }
   if (argc == 2 && std::strcmp(argv[1], "--cursor-svg-worker") == 0) {
     return umbriel::runSvgCursorWorker();
   }

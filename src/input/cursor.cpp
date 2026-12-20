@@ -2,7 +2,7 @@
 
 #include "config/config.h"
 #include "input/cursor_internal.h"
-#include "input/cursor_svg.h"
+#include "input/cursor_svg_async.h"
 #include "input/event_time.h"
 #include "input/gestures.h"
 #include "input/input_capture.h"
@@ -118,7 +118,9 @@ namespace umbriel {
     }
     m_xcursorManager = wlr_xcursor_manager_create(themeName, m_xcursorSize);
     if (m_cursorSvgBackend) {
-      m_svgTheme = std::make_unique<SvgCursorTheme>(configured.theme);
+      m_svgTheme = std::make_unique<SvgCursorAsync>(
+          wl_display_get_event_loop(m_server->display()), configured.theme, [this](bool raw) { onSvgImageReady(raw); }
+      );
     }
 
     m_motion.notify = onMotion;
@@ -264,7 +266,11 @@ namespace umbriel {
     if (manager == nullptr) {
       return;
     }
-    auto svgTheme = svgBackend ? std::make_unique<SvgCursorTheme>(configured.theme) : nullptr;
+    auto svgTheme = svgBackend ? std::make_unique<SvgCursorAsync>(
+                                     wl_display_get_event_loop(m_server->display()), configured.theme,
+                                     [this](bool raw) { onSvgImageReady(raw); }
+                                 )
+                               : nullptr;
 
     wlr_xcursor_manager* oldManager = m_xcursorManager;
     auto oldSvgTheme = std::move(m_svgTheme);

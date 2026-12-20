@@ -4,6 +4,7 @@
 # librsvg. The buffer is supersampled and keeps the viewBox aspect ratio, and a
 # name the theme does not provide falls back to the Xcursor manager.
 set -euo pipefail
+source "$UMBRIEL_HARNESS_LIB"
 
 THEME=$UMBRIEL_RUNTIME_DIR/svg-cursors
 SCALABLE=$UMBRIEL_RUNTIME_DIR/scalable-cursors
@@ -107,6 +108,7 @@ mkdir -p "$LIMITED"
 cp "$SCALABLE/cursors_scalable/left_ptr/left_ptr.svg" "$LIMITED/default.svg"
 head -c 262145 /dev/zero | tr '\0' ' ' > "$LIMITED/theme.toml"
 point_theme "$LIMITED"
+await_lines "$UMBRIEL_LOG" ".*rejecting SVG cursor theme.*limited-cursors" 1 0.05
 await_image "over-budget theme fallback" '.image.texture_width == 3 and .image.texture_height == 3'
 printf '[theme]\nhotspot_x = 0\nhotspot_y = 0\n' > "$LIMITED/theme.toml"
 "$UMBRIEL" msg config-reload > /dev/null
@@ -153,6 +155,7 @@ env XDG_RUNTIME_DIR="$STARTUP" WAYLAND_DISPLAY=wayland-0 "$POINTER" 1280 720 mov
 printf '[theme\n' > "$EMPTY/theme.toml"
 sed -i 's/^size = 24$/size = 48/' "$STARTUP/config.toml"
 UMBRIEL_SOCKET="$STARTUP/umbriel-wayland-0.sock" "$UMBRIEL" msg config-reload > /dev/null
+await_lines "$STARTUP/server.log" ".*ignoring invalid $EMPTY/theme.toml" 1 0.05
 if ! grep -F "ignoring invalid $EMPTY/theme.toml" "$STARTUP/server.log" > /dev/null; then
   echo "invalid theme.toml did not produce a warning"
   exit 1
@@ -188,7 +191,7 @@ EOF
   "$UMBRIEL" msg config-reload > /dev/null
   "$POINTER" 1280 720 move 640 360 > /dev/null
   await_image "filtered worker cursor" '.image.texture_width == 192 and .image.texture_height == 96'
-  worker_pid=$(pgrep -P "$startup_pid" -f -- '--cursor-svg-worker')
+  worker_pid=$(pgrep -P "$startup_pid" -f -- '--cursor-svg-theme-worker')
   [[ $worker_pid =~ ^[0-9]+$ ]] || { echo "expected one SVG worker, got $worker_pid"; exit 1; }
   kill -KILL "$worker_pid"
 
@@ -208,8 +211,40 @@ EOF
   await_image "failed animation fallback" '.image.texture_width == 3 and .image.texture_height == 3'
   "$UMBRIEL" msg config-reload > /dev/null
   await_image "worker reload recovery" '.image.texture_width == 192 and .image.texture_height == 96'
-  replacement_pid=$(pgrep -P "$startup_pid" -f -- '--cursor-svg-worker')
+  replacement_pid=$(pgrep -P "$startup_pid" -f -- '--cursor-svg-theme-worker')
   [[ $replacement_pid =~ ^[0-9]+$ && $replacement_pid != "$worker_pid" ]]
+
+
+  # Stop a fresh helper before its second frame. A pending render must leave
+  # IPC and cursor hiding responsive; completion while hidden only fills cache.
+  sed -i 's/delays = \[2000, 2000\]/delays = [500, 500]/' "$WORKER_THEME/theme.toml"
+  sed -i 's/^size = 24$/size = 25/' "$STARTUP/config.toml"
+  "$UMBRIEL" msg config-reload > /dev/null
+  await_image "resized async cursor" '.image.texture_width == 200 and .image.texture_height == 100'
+  async_pid=$(pgrep -P "$startup_pid" -f -- '--cursor-svg-theme-worker')
+  kill -STOP "$async_pid"
+  await_image "pending async frame fallback" '.image.texture_width == 3 and .image.texture_height == 3'
+  if ! grep -Eq '^State:.*T' "/proc/$async_pid/status"; then
+    echo "pending render waited for helper failure instead of leaving the compositor responsive"
+    exit 1
+  fi
+  timeout 0.5 "$UMBRIEL" msg spawn "printf ok > '$STARTUP/spawn-while-stopped'" > /dev/null
+  timeout 0.5 "$UMBRIEL" msg cursor-hide > /dev/null
+  await_image "hidden pending cursor" '.image == null'
+  kill -CONT "$async_pid"
+  # The worker returns to a socket read after publishing the pending frame.
+  for _ in $(seq 80); do
+    grep -Eq '^State:.*S' "/proc/$async_pid/status" && break
+    sleep 0.01
+  done
+  for _ in $(seq 3); do
+    await_image "hidden completion" '.image == null'
+  done
+  kill -KILL "$async_pid"
+  "$POINTER" 1280 720 move 641 360 > /dev/null
+  await_image "cached first frame after show" '.image.texture_width == 200 and .image.texture_height == 100'
+  await_image "cached late frame after show" '.image.texture_width == 50 and .image.texture_height == 100'
+  [[ $(< "$STARTUP/spawn-while-stopped") == ok ]]
 )
 
 # Restore the empty theme for the configured-environment startup check below.
@@ -255,4 +290,4 @@ kill "$startup_pid"
 wait "$startup_pid"
 trap - EXIT
 
-echo "SVG rendering, animation, budget/worker recovery, captured pixels, spawning, fallback, and startup work"
+echo "SVG rendering, animation, async responsiveness, hidden completion, budget/worker recovery, pixels, and fallback work"

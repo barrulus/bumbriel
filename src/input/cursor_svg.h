@@ -25,6 +25,8 @@ namespace umbriel {
     double hotspotY = 0;
   };
 
+  // Synchronous engine for the helper and standalone tests. Compositor
+  // consumers use SvgCursorAsync, including for initial theme loading.
   // A directory of <name>.svg cursor files plus an optional theme.toml with
   // per-cursor and theme-default hotspots (normalized 0..1). Renders on demand
   // through librsvg and caches buffers; see docs/user/pointer-and-focus.md.
@@ -42,6 +44,8 @@ namespace umbriel {
     struct Image {
       // Retains the producer reference across cache eviction and theme reload.
       std::shared_ptr<wlr_buffer> buffer;
+      // Stable only while this raster remains in this provider's cache.
+      uint64_t cacheId = 0;
       // Hotspot in logical cursor units, the space wlr_cursor_set_buffer
       // expects before it applies each output's scale.
       int32_t hotspotX = 0;
@@ -71,6 +75,8 @@ namespace umbriel {
     std::optional<Image> xwaylandImage(std::string_view name, int size);
 
   private:
+    friend int runSvgCursorThemeWorker();
+    SvgCursorTheme(std::string_view directory, bool localWorker);
     struct Definition {
       SvgCursorSource svg;
       // Empty for static cursors; otherwise one parsed SVG per frame.

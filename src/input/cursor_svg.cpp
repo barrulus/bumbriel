@@ -242,8 +242,10 @@ namespace umbriel {
     return source;
   }
 
-  SvgCursorTheme::SvgCursorTheme(std::string_view directory)
-      : m_worker(std::make_unique<SvgCursorWorker>()),
+  SvgCursorTheme::SvgCursorTheme(std::string_view directory) : SvgCursorTheme(directory, false) {}
+
+  SvgCursorTheme::SvgCursorTheme(std::string_view directory, bool localWorker)
+      : m_worker(new SvgCursorWorker(localWorker)),
         m_loadDeadline(std::chrono::steady_clock::now() + SvgCursorLimits::loadTime) {
     const std::filesystem::path dir{directory};
     std::error_code ec;
@@ -544,6 +546,7 @@ namespace umbriel {
     }
     Image rendered;
     rendered.buffer = std::shared_ptr<wlr_buffer>(buffer, wlr_buffer_drop);
+    rendered.cacheId = ++m_cacheClock;
     rendered.pixelWidth = pixelWidth;
     rendered.pixelHeight = pixelHeight;
     const size_t bytes = static_cast<size_t>(pixelWidth) * pixelHeight * 4;

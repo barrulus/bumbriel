@@ -1,5 +1,7 @@
 #pragma once
 
+#include "input/cursor_svg_process.h"
+
 #include <chrono>
 #include <cstddef>
 #include <optional>
@@ -35,11 +37,10 @@ namespace umbriel {
     bool failed() const;
 
   private:
-    bool start(std::chrono::steady_clock::time_point deadline);
-    void stop();
-    int m_socket = -1;
-    int m_process = -1;
-    int m_pid = -1;
+    friend class SvgCursorTheme;
+    explicit SvgCursorWorker(bool local) : m_local(local) {}
+    svg_detail::Process m_process;
+    bool m_local = false;
     bool m_failed = false;
   };
 

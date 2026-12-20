@@ -375,4 +375,38 @@ All 686 frame requests succeeded in every run, before and after the change. The 
 - **29/29 SVG cases passed under AddressSanitizer**, with the repository's leak-detection setting disabled. This caught and fixed three test comparisons that retained references into temporary image values. The helper address-space cap is intentionally omitted in this build, as described above.
 - Negative controls separately disabled cache eviction, raised the source budget, ignored caller deadlines, and removed the JSON nesting bound. The corresponding tests failed in each case; all temporary mutations were reverted and the restored suite passed.
 
-The next responsiveness gate is asynchronous loading/rendering with stale-result rejection, bounded pending work, and fallback while a result is pending. Broader animated ownership/hide/scale coverage, native cursor-plane validation, and an extracted clean-upstream run remain required before an upstream-ready feature PR. Shader motion history remains independent of SVG image loading and is unchanged here.
+The next change addresses asynchronous loading/rendering with stale-result rejection, bounded pending work, and fallback while a result is pending, as recorded below. Broader animated ownership/hide/scale coverage, native cursor-plane validation, and an extracted clean-upstream run remain required before an upstream-ready feature PR. Shader motion history remains independent of SVG image loading and is unchanged here.
+
+## Asynchronous SVG loading and rendering
+
+The compositor now uses `SvgCursorAsync`. One self-exec helper per theme runs the existing synchronous theme engine and librsvg together: directory traversal, file reads, metadata parsing, intrinsic-size queries, and rasterization all stay outside the compositor. The original engine remains available to standalone loader tests. The helper does not spawn another raster process or access the compositor's Wayland/GPU objects.
+
+Startup exchanges the existing pidfd handshake without waiting. Nonblocking socket operations are driven by Wayland fd readiness; each dispatch transfers at most 64 KiB. Initial loading and each active image request have a two-second event-loop deadline. Cancellation removes fd/timer sources and signals the helper through its pidfd without waiting for exit. The global child reaper handles collection.
+
+There is one active request and at most one queued latest request for each consumer: the visible named cursor and Xwayland's default image. Repeated requests coalesce; the two consumers alternate when both have queued work. Missing images are negatively cached under the same entry cap. An obsolete in-flight request may populate the cache, but only completion of the current demand notifies its consumer. Theme replacement destroys the old provider and its event sources, so old replies cannot reach the replacement. Cursor visibility and named/client ownership are checked again before applying a completed image. Cancellation does not invalidate retained pixels.
+
+The compositor and helper each have a 256-entry/16-MiB cache. Stable raster identifiers within a helper's lifetime let aliases share compositor buffers too. The compositor conservatively charges each cached image key its pixel size even when aliases share storage. Transport staging is capped at one 4-MiB raster; Cairo allocation/copying and applying the completed buffer still occur in the compositor. These bounds do not include consumer-retained buffers or allocator overhead. The helper keeps its two Rayon workers and regular-build 1-GiB address-space cap.
+
+Xcursor remains visible while an initial image or animation frame is pending. The animation timer resumes from the completed frame and its own delay; it does not busy-poll for readiness. This can briefly display the fallback for a cold animation frame. Animation prefetching and presentation smoothness require separate evaluation; asynchronous loading does not itself establish smooth native presentation.
+
+### Asynchronous measurements and validation
+
+The same installed Adwair theme was exercised over five fresh providers using a local event-loop probe. Every run rendered all 686 frame references. In the pinned debug build with warm filesystem caches:
+
+- Provider construction, including `fork`, took 0.51–5.71 ms. It performs no theme-file reads or worker waits.
+- Time until the first SVG image became available was 58–105 ms. This includes helper startup, loading and the first raster; Xcursor can remain available throughout. It is not a reduction in end-to-end rendering latency.
+- First-call image requests had p95 times of 3.87–4.02 µs across runs; the largest observed call was 62.19 µs. Pending requests return without waiting for rasterization.
+- With the helper stopped using `SIGSTOP`, a one-millisecond event-loop timer fired after 1.02–1.13 ms.
+- The helper had three threads and about 32 MiB RSS after rendering. This includes the theme engine and its bounded raster cache, unlike the earlier raster-only helper's approximately 21 MiB RSS.
+
+The temporary driver and build script are `/tmp/cursor-async-probe.cpp` and `/tmp/build-cursor-async-probe.py`. These are local debug measurements, not disk-cold, release-build, display-latency, or native cursor-plane measurements.
+
+- **205/205 Meson targets passed, zero skips.** The SVG target has 34 cases covering asynchronous pixels/aliases, negative caching, request coalescing, a responsive event loop with a stopped helper, timeout, cancellation, replacement, and compositor-cache eviction alongside the existing renderer/loader cases.
+- **34/34 SVG cases passed under AddressSanitizer**, with the repository's leak-detection setting disabled.
+- **3/3 live SVG/Xwayland checks passed under AddressSanitizer** in 10.51 seconds, using the CI environment's pinned Mesa vendor and forced software renderer. The host-selected EGL path failed renderer initialization, so this is software-renderer evidence.
+- **15/15 focused compositor checks passed.** The existing SVG check stops a helper with an animation request pending, verifies IPC spawning and cursor hiding remain responsive, resumes the helper while hidden, then kills it and shows the cached late frame. Existing Xwayland promotion, native client ownership, capture and fallback checks remain passing. The expanded SVG check passed alone in 4.26 seconds; the full selected run overlapped unit-test work and took 22.79 seconds.
+- Targeted clang-tidy passed. Negative controls removed the current-demand completion guard, inserted a blocking read wait, and disabled compositor-cache eviction. Each caused the corresponding new assertions to fail; the mutations were reverted and the restored suite passed.
+
+Live sanitizer validation also exposed two supporting fixes, kept in separate commits. ASan builds now omit jemalloc in auto mode and reject explicitly enabling it: the pinned GLib sized-free path could otherwise reach jemalloc for an ASan allocation and crash before `main`. The harness command probe now consumes all help output; its former early-exiting `grep -q` caused an observed `141 0` pipeline status and falsely reported missing harness commands. Normal allocator selection is unchanged outside AddressSanitizer builds.
+
+This remains a separate commit above Mathew-D's attributed import. Remaining acceptance work includes broader animated ownership/scale coverage, presentation smoothness, native hardware-plane evidence and extracting an independently tested upstream candidate. Shader motion history is unchanged.

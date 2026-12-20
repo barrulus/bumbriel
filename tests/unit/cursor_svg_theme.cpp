@@ -1,8 +1,11 @@
 #include "check.h"
 #include "core/process.h"
 #include "input/cursor_svg.h"
+#include "input/cursor_svg_async.h"
 #include "input/cursor_svg_limits.h"
 #include "input/cursor_svg_worker.h"
+
+#include <wayland-server-core.h>
 
 extern "C" {
 #include <wlr/types/wlr_buffer.h>
@@ -949,7 +952,230 @@ UMBRIEL_TEST(cursorSvgThemeScalableNominalSizeAndFrameHotspots) {
   std::filesystem::remove_all(dir);
 }
 
+namespace {
+  auto eventLoop() {
+    return std::unique_ptr<wl_event_loop, decltype(&wl_event_loop_destroy)>(
+        wl_event_loop_create(), wl_event_loop_destroy
+    );
+  }
+  bool pumpUntil(wl_event_loop* loop, const std::function<bool()>& done) {
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(4);
+    while (!done() && std::chrono::steady_clock::now() < deadline) {
+      CHECK_EQ(wl_event_loop_dispatch(loop, 20), 0);
+    }
+    const bool complete = done();
+    CHECK(complete);
+    return complete;
+  }
+} // namespace
+
+UMBRIEL_TEST(cursorSvgAsyncReturnsPendingAndSharesAliasPixels) {
+  const auto dir = makeThemeDir("async-pixels");
+  writeFile(dir / "theme.toml", "[theme]\nhotspot_x = 0.25\nhotspot_y = 0.5\n");
+  writeFile(dir / "default.svg", kFrameSvg);
+  std::filesystem::create_symlink("default.svg", dir / "alias.svg");
+  auto loop = eventLoop();
+  const auto baseline = threads();
+  int notifications = 0;
+  umbriel::SvgCursorAsync theme(loop.get(), dir.string(), [&](bool) { ++notifications; });
+  CHECK(!theme.image("default", 24));
+  CHECK(theme.pending());
+  CHECK_EQ(notifications, 0);
+  CHECK(pumpUntil(loop.get(), [&] { return theme.image("default", 24).has_value(); }));
+  const auto first = theme.image("default", 24);
+  CHECK(pumpUntil(loop.get(), [&] { return theme.image("alias", 24).has_value(); }));
+  const auto alias = theme.image("alias", 24);
+  CHECK(first && alias);
+  if (first && alias) {
+    CHECK_EQ(first->buffer, alias->buffer);
+    CHECK_EQ(pixelAt(first->buffer.get(), 48, 48), 0xff000000U);
+    CHECK_EQ(first->hotspotX, 6);
+    CHECK_EQ(first->hotspotY, 12);
+  }
+  CHECK(pumpUntil(loop.get(), [&] { return theme.xwaylandImage("default", 24).has_value(); }));
+  const auto raw = theme.xwaylandImage("default", 24);
+  if (raw) {
+    CHECK_EQ(raw->pixelWidth, 24);
+    CHECK_EQ(raw->scale, 1.0F);
+  }
+  CHECK_EQ(threads(), baseline);
+  const int beforeMissing = notifications;
+  CHECK(!theme.image("missing", 24));
+  CHECK(pumpUntil(loop.get(), [&] { return !theme.pending(); }));
+  CHECK_EQ(notifications, beforeMissing + 1);
+  for (int i = 0; i < 10; ++i) {
+    CHECK(!theme.image("missing", 24));
+    CHECK(!theme.pending());
+  }
+  CHECK_EQ(notifications, beforeMissing + 1);
+  std::filesystem::remove_all(dir);
+}
+
+UMBRIEL_TEST(cursorSvgAsyncCoalescesDemandAndKeepsTheEventLoopResponsive) {
+  const auto dir = makeThemeDir("async-demand");
+  writeFile(dir / "theme.toml", "[theme]\nhotspot_x = 0\nhotspot_y = 0\n");
+  writeFile(dir / "default.svg", kFrameSvg);
+  auto loop = eventLoop();
+  const auto before = children();
+  int normal = 0, raw = 0;
+  umbriel::SvgCursorAsync theme(loop.get(), dir.string(), [&](bool xwayland) {
+    if (xwayland) {
+      ++raw;
+    } else {
+      ++normal;
+    }
+  });
+  CHECK(pumpUntil(loop.get(), [&] { return theme.image("default", 24).has_value(); }));
+  const int child = newChild(before);
+  if (child <= 0) {
+    return;
+  }
+  CHECK_EQ(kill(child, SIGSTOP), 0);
+  int status = 0;
+  CHECK_EQ(waitpid(child, &status, WUNTRACED), child);
+  const int previous = normal;
+  const auto start = std::chrono::steady_clock::now();
+  CHECK(!theme.image("default", 30)); // already in flight; may populate cache
+  for (int size = 31; size <= 1000; ++size) {
+    CHECK(!theme.image("default", size));
+  }
+  CHECK(!theme.image("default", 32)); // latest normal demand replaces all queued sizes
+  CHECK(!theme.xwaylandImage("default", 25));
+  bool timerRan = false;
+  auto* timer = wl_event_loop_add_timer(
+      loop.get(),
+      [](void* data) {
+        *static_cast<bool*>(data) = true;
+        return 0;
+      },
+      &timerRan
+  );
+  wl_event_source_timer_update(timer, 1);
+  CHECK(pumpUntil(loop.get(), [&] { return timerRan; }));
+  CHECK(std::chrono::steady_clock::now() - start < std::chrono::milliseconds(250));
+  wl_event_source_remove(timer);
+  CHECK_EQ(kill(child, SIGCONT), 0);
+  CHECK(pumpUntil(loop.get(), [&] { return !theme.pending() && !theme.pending(true); }));
+  CHECK_EQ(normal, previous + 1); // old in-flight completion cannot notify its old owner
+  CHECK_EQ(raw, 1);
+  CHECK(theme.image("default", 32).has_value());
+  CHECK(theme.image("default", 30).has_value());
+  CHECK(theme.xwaylandImage("default", 25).has_value());
+  CHECK_EQ(kill(child, SIGKILL), 0);
+  CHECK(!theme.image("default", 31)); // never rendered: the queue was coalesced
+  CHECK(pumpUntil(loop.get(), [&] { return theme.failed(); }));
+  CHECK(theme.image("default", 24).has_value());
+  std::filesystem::remove_all(dir);
+}
+
+UMBRIEL_TEST(cursorSvgAsyncTimeoutKeepsCachedPixelsAndCancellationDropsCallbacks) {
+  const auto dir = makeThemeDir("async-timeout");
+  writeFile(dir / "theme.toml", "[theme]\nhotspot_x = 0\nhotspot_y = 0\n");
+  writeFile(dir / "default.svg", kFrameSvg);
+  auto loop = eventLoop();
+  const auto before = children();
+  int normal = 0, raw = 0;
+  umbriel::SvgCursorAsync theme(loop.get(), dir.string(), [&](bool xwayland) {
+    if (xwayland) {
+      ++raw;
+    } else {
+      ++normal;
+    }
+  });
+  CHECK(pumpUntil(loop.get(), [&] { return theme.image("default", 24).has_value(); }));
+  const int previous = normal;
+  CHECK(!theme.image("default", 30));
+  theme.cancel();
+  CHECK(!theme.xwaylandImage("default", 25));
+  CHECK(pumpUntil(loop.get(), [&] { return raw > 0; }));
+  CHECK_EQ(normal, previous);
+  const int child = newChild(before);
+  if (child <= 0) {
+    return;
+  }
+  CHECK_EQ(kill(child, SIGSTOP), 0);
+  int status = 0;
+  CHECK_EQ(waitpid(child, &status, WUNTRACED), child);
+  CHECK(!theme.image("default", 31));
+  CHECK(pumpUntil(loop.get(), [&] { return theme.failed(); }));
+  const auto cached = theme.image("default", 24);
+  CHECK(cached.has_value());
+  if (cached) {
+    CHECK_EQ(pixelAt(cached->buffer.get(), 48, 48), 0xff000000U);
+  }
+  CHECK(!theme.pending());
+  CHECK(!theme.image("default", 32));
+  CHECK(!theme.pending());
+  std::filesystem::remove_all(dir);
+}
+
+UMBRIEL_TEST(cursorSvgAsyncReplacementDiscardsStaleResultsWithoutWaiting) {
+  const auto dir = makeThemeDir("async-replace");
+  writeFile(dir / "theme.toml", "[theme]\nhotspot_x = 0\nhotspot_y = 0\n");
+  writeFile(dir / "default.svg", kFrameSvg);
+  auto loop = eventLoop();
+  const auto before = children();
+  int oldNotifications = 0;
+  auto old = std::make_unique<umbriel::SvgCursorAsync>(loop.get(), dir.string(), [&](bool) { ++oldNotifications; });
+  CHECK(pumpUntil(loop.get(), [&] { return old->image("default", 24).has_value(); }));
+  const auto retained = old->image("default", 24);
+  const int child = newChild(before);
+  if (child <= 0) {
+    return;
+  }
+  CHECK_EQ(kill(child, SIGSTOP), 0);
+  int status = 0;
+  CHECK_EQ(waitpid(child, &status, WUNTRACED), child);
+  CHECK(!old->image("default", 30));
+  CHECK_EQ(wl_event_loop_dispatch(loop.get(), 0), 0);
+  const int previous = oldNotifications;
+  const auto start = std::chrono::steady_clock::now();
+  old.reset();
+  CHECK(std::chrono::steady_clock::now() - start < std::chrono::milliseconds(100));
+  writeFile(
+      dir / "default.svg",
+      R"(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" fill="blue"/></svg>)"
+  );
+  umbriel::SvgCursorAsync replacement(loop.get(), dir.string(), [](bool) {});
+  CHECK(pumpUntil(loop.get(), [&] { return replacement.image("default", 24).has_value(); }));
+  const auto current = replacement.image("default", 24);
+  CHECK(current && retained);
+  if (current && retained) {
+    CHECK_EQ(pixelAt(current->buffer.get(), 48, 48), 0xff0000ffU);
+    CHECK_EQ(pixelAt(retained->buffer.get(), 48, 48), 0xff000000U);
+  }
+  CHECK_EQ(oldNotifications, previous);
+  std::filesystem::remove_all(dir);
+}
+
+UMBRIEL_TEST(cursorSvgAsyncEvictsLargeRastersAndRetainsConsumerImages) {
+  const auto dir = makeThemeDir("async-cache");
+  writeFile(dir / "theme.toml", "[theme]\nhotspot_x = 0\nhotspot_y = 0\n");
+  writeFile(dir / "default.svg", kFrameSvg);
+  auto loop = eventLoop();
+  const auto before = children();
+  umbriel::SvgCursorAsync theme(loop.get(), dir.string(), [](bool) {});
+  CHECK(pumpUntil(loop.get(), [&] { return theme.xwaylandImage("default", 1024).has_value(); }));
+  const auto retained = theme.xwaylandImage("default", 1024);
+  for (int size = 1023; size >= 1020; --size) {
+    CHECK(pumpUntil(loop.get(), [&] { return theme.xwaylandImage("default", size).has_value(); }));
+  }
+  const int child = newChild(before);
+  if (child > 0) {
+    CHECK_EQ(kill(child, SIGKILL), 0);
+  }
+  CHECK(!theme.xwaylandImage("default", 1024));
+  CHECK(theme.xwaylandImage("default", 1020).has_value());
+  if (retained) {
+    CHECK_EQ(pixelAt(retained->buffer.get(), 512, 512), 0xff000000U);
+  }
+  std::filesystem::remove_all(dir);
+}
+
 int main(int argc, char** argv) {
+  if (argc == 2 && std::strcmp(argv[1], "--cursor-svg-theme-worker") == 0) {
+    return umbriel::runSvgCursorThemeWorker();
+  }
   if (argc == 2 && std::strcmp(argv[1], "--cursor-svg-worker") == 0) {
     return umbriel::runSvgCursorWorker();
   }

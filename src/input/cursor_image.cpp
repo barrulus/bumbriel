@@ -1,7 +1,7 @@
 #include "config/config.h"
 #include "core/log.h"
 #include "input/cursor.h"
-#include "input/cursor_svg.h"
+#include "input/cursor_svg_async.h"
 #include "input/seat.h"
 #include "input/xcursor_matcher.h"
 #include "server/server.h"
@@ -66,6 +66,7 @@ namespace umbriel {
     if (!m_cursorHidden) {
       wlr_cursor_set_surface(m_cursor, surface, hotspotX, hotspotY);
     }
+    stopSvgAnimation();
     m_activeXcursorManager = nullptr;
     m_activeXcursorName.clear();
   }
@@ -96,6 +97,7 @@ namespace umbriel {
     if (!m_cursorHidden) {
       wlr_cursor_set_surface(m_cursor, m_clientCursorSurface, m_clientCursorHotspotX, m_clientCursorHotspotY);
     }
+    stopSvgAnimation();
     m_activeXcursorManager = nullptr;
     m_activeXcursorName.clear();
   }
@@ -191,6 +193,7 @@ namespace umbriel {
       if (wasPromoted && !m_cursorHidden) {
         wlr_cursor_set_surface(m_cursor, m_clientCursorSurface, m_clientCursorHotspotX, m_clientCursorHotspotY);
       }
+      stopSvgAnimation();
       m_activeXcursorManager = nullptr;
       m_activeXcursorName.clear();
     }
@@ -287,22 +290,46 @@ namespace umbriel {
         && m_activeXcursorManager == m_xcursorManager) {
       return;
     }
-    if (!m_cursorHidden) {
-      const auto image = m_svgTheme != nullptr ? m_svgTheme->image(name, m_xcursorSize) : std::nullopt;
-      if (image) {
-        wlr_cursor_set_buffer(m_cursor, image->buffer.get(), image->hotspotX, image->hotspotY, image->scale);
-        if (image->frameCount > 1) {
-          startSvgAnimation(name, image->frameDelayMs);
-        } else {
-          stopSvgAnimation();
-        }
-      } else {
-        stopSvgAnimation();
-        wlr_cursor_set_xcursor(m_cursor, m_xcursorManager, name);
-      }
-    }
+    stopSvgAnimation();
     m_activeXcursorManager = m_xcursorManager;
     m_activeXcursorName = name;
+    if (!m_cursorHidden) {
+      updateSvgCursor();
+    }
+  }
+
+  void Cursor::onSvgImageReady(bool raw) {
+    if (raw) {
+      if (auto* xwayland = m_server->xwayland()) {
+        xwayland->applyCursor(m_xcursorManager, m_svgTheme.get());
+      }
+    } else if (!m_cursorHidden && m_activeXcursorManager == m_xcursorManager && !m_activeXcursorName.empty()) {
+      updateSvgCursor();
+    }
+  }
+
+  void Cursor::updateSvgCursor() {
+    const auto image = m_svgTheme != nullptr
+        ? m_svgTheme->imageFrame(m_activeXcursorName, m_xcursorSize, m_svgAnimFrame)
+        : std::nullopt;
+    if (image) {
+      wlr_cursor_set_buffer(m_cursor, image->buffer.get(), image->hotspotX, image->hotspotY, image->scale);
+      if (image->frameCount > 1) {
+        m_svgAnimFrame = image->frame;
+        m_svgAnimFrames = image->frameCount;
+        startSvgAnimation(m_activeXcursorName.c_str(), image->frameDelayMs);
+      } else {
+        stopSvgAnimation();
+      }
+    } else {
+      wlr_cursor_set_xcursor(m_cursor, m_xcursorManager, m_activeXcursorName.c_str());
+      if (m_svgAnimTimer != nullptr) {
+        wl_event_source_timer_update(m_svgAnimTimer, 0);
+      }
+      if (m_svgTheme == nullptr || !m_svgTheme->pending()) {
+        stopSvgAnimation();
+      }
+    }
   }
 
   void Cursor::startSvgAnimation(const char* name, int frameDelayMs) {
@@ -314,12 +341,16 @@ namespace umbriel {
       }
     }
     m_svgAnimName = name;
-    m_svgAnimFrame = 0;
     wl_event_source_timer_update(m_svgAnimTimer, frameDelayMs > 0 ? frameDelayMs : 100);
   }
 
   void Cursor::stopSvgAnimation() {
     m_svgAnimName.clear();
+    m_svgAnimFrame = 0;
+    m_svgAnimFrames = 1;
+    if (m_svgTheme != nullptr) {
+      m_svgTheme->cancel();
+    }
     if (m_svgAnimTimer != nullptr) {
       wl_event_source_timer_update(m_svgAnimTimer, 0);
     }
@@ -332,20 +363,8 @@ namespace umbriel {
       self->stopSvgAnimation();
       return 0;
     }
-    const auto image = self->m_svgTheme->imageFrame(self->m_svgAnimName, self->m_xcursorSize, self->m_svgAnimFrame);
-    if (!image || image->frameCount <= 1) {
-      self->stopSvgAnimation();
-      return 0;
-    }
-    self->m_svgAnimFrame = (self->m_svgAnimFrame + 1) % image->frameCount;
-    const auto next = self->m_svgTheme->imageFrame(self->m_svgAnimName, self->m_xcursorSize, self->m_svgAnimFrame);
-    if (!next) {
-      self->stopSvgAnimation();
-      wlr_cursor_set_xcursor(self->m_cursor, self->m_xcursorManager, self->m_activeXcursorName.c_str());
-      return 0;
-    }
-    wlr_cursor_set_buffer(self->m_cursor, next->buffer.get(), next->hotspotX, next->hotspotY, next->scale);
-    wl_event_source_timer_update(self->m_svgAnimTimer, next->frameDelayMs > 0 ? next->frameDelayMs : 100);
+    self->m_svgAnimFrame = (self->m_svgAnimFrame + 1) % self->m_svgAnimFrames;
+    self->updateSvgCursor();
     return 0;
   }
 
