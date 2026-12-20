@@ -43,6 +43,16 @@ namespace umbriel {
       m_clientPointerPress.reset();
     }
     noteActivity();
+    if (m_server->selectingRegion()) {
+      m_server->notifyInputActivity();
+      if (pressed) {
+        m_swallowedButtons.push_back(button);
+      } else {
+        std::erase(m_swallowedButtons, button);
+      }
+      m_server->regionButton(button, pressed);
+      return;
+    }
     if (pressed) {
       m_server->notePointerHover(nullptr);
       m_server->notifyInputActivity();
@@ -493,7 +503,8 @@ namespace umbriel {
       uint32_t timeMsec, uint32_t button, wlr_surface* surface, double sx, double sy, View* view, LayerSurface* layer
   ) {
     // Pointer focus must match the surface under the cursor before the button
-    // event so wl_data_device drag serial validation succeeds.
+    // event so wl_data_device drag serial validation succeeds. A button carries no coordinates, so this also sends the
+    // motion a client needs when the scene moved under a still cursor.
     wlr_seat* seat = m_server->seat()->wlr();
     if (surface != nullptr) {
       setPointerFocus(surface, sx, sy, timeMsec);

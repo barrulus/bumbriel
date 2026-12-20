@@ -159,6 +159,7 @@ foreach shader : [
   'box_shadow.frag',
   'common.vert',
   'corner_alpha.frag',
+  'corner_shape.glsl',
   'effect_light.frag',
   'gradient.frag',
   'icc_lut.frag',
@@ -355,11 +356,13 @@ if build_tests
     'continuous-sampling',
     'damage-confinement',
     'whole-box-invalidation',
+    'kept-border-effect',
     'transient-policy',
     'margin-damage',
     'move-margin-damage',
     'offscreen-margin',
     'effect-bounds',
+    'border-color-damage',
     'border-geometry',
     'blur-bounds',
     'border-geometry-tree',
@@ -380,6 +383,7 @@ if build_tests
     'capture-composition',
     'capture-exclusion',
     'in-place-shape',
+    'corner-shape',
     'output-effects',
     'audio-spectrum',
   ]
@@ -397,6 +401,8 @@ if build_tests
   )
   foreach case_name : [
     'scratch-pool-eviction',
+    'scratch-large-working-set',
+    'scratch-alternating-users',
     'persistent-cache-eviction',
     'update-batch',
   ]

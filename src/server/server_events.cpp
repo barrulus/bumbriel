@@ -12,6 +12,7 @@
 #include "server/drm_lease.h"
 #include "server/ipc.h"
 #include "server/keyboards.h"
+#include "server/output_region_capture_protocol.h"
 #include "server/pointer_devices.h"
 #include "server/server.h"
 #include "server/server_internal.h"
@@ -167,7 +168,7 @@ namespace umbriel {
   }
 
   // Sends frame callbacks to toplevels off the rendered scene that could not be suspended (see
-  // kBackgroundFrameIntervalMs).
+  // kBackgroundFrameIntervalMs), including presented views clipped off every output.
   int Server::onBackgroundFrameTimer(void* data) {
     auto* self = static_cast<Server*>(data);
     timespec now{};
@@ -355,6 +356,7 @@ namespace umbriel {
         group->cancelReveal();
       }
     }
+    m_screenshots.cancel();
     m_renderer = newRenderer;
     m_allocator = newAllocator;
     effectRegistry().prepare(m_renderer);
@@ -637,6 +639,10 @@ namespace umbriel {
     watch->server = self;
     watch->session = session;
     watch->output = wlr_output_try_from_ext_image_capture_source_v1(session->source);
+    if (watch->output == nullptr) {
+      // A region source shares its output's frames, so it counts as capturing that output.
+      watch->output = OutputRegionCaptureProtocol::outputFromSource(session->source);
+    }
     watch->destroy.notify = onImageCopySessionDestroy;
     wl_signal_add(&session->events.destroy, &watch->destroy);
     self->m_imageCopySessions.push_back(std::move(watch));
@@ -873,6 +879,9 @@ namespace umbriel {
       // Before the Output exists: adding it to the layout advertises the name to clients, and it cannot change after.
       wlr_output_set_name(output, m_pendingOutputName.c_str());
     }
+    if (m_ipc) {
+      m_ipc->cancelOutputPreview();
+    }
     m_outputs.push_back(std::make_unique<Output>(*this, output));
     reconcileDeclaredWorkspaces();
     scheduleDisplacedViewRestore();
@@ -926,9 +935,11 @@ namespace umbriel {
     }
   }
 
-  void Server::onLayerKeyboardFocusChange(wl_listener* listener, void* /*data*/) {
+  void Server::onKeyboardFocusChange(wl_listener* listener, void* /*data*/) {
     Server* self;
-    self = wl_container_of(listener, self, m_layerKeyboardFocusChange);
+    self = wl_container_of(listener, self, m_keyboardFocusChange);
+    // wlroots updates keyboard_state.focused_surface before emitting focus_change.
+    self->cursor()->syncConstraintWithKeyboardFocus();
     self->scheduleIpcLayersEvent();
   }
 
