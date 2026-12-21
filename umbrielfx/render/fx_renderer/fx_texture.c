@@ -572,6 +572,9 @@ struct wlr_texture* fx_texture_from_buffer(struct wlr_renderer* wlr_renderer, st
   } else if (wlr_buffer_begin_data_ptr_access(buffer, WLR_BUFFER_DATA_PTR_ACCESS_READ, &data, &format, &stride)) {
     struct wlr_texture* tex = fx_texture_from_pixels(wlr_renderer, format, stride, buffer->width, buffer->height, data);
     wlr_buffer_end_data_ptr_access(buffer);
+    if (tex != NULL) {
+      wlr_log(WLR_DEBUG, "Uploaded pixels for buffer %dx%d", buffer->width, buffer->height);
+    }
     return tex;
   } else {
     return NULL;
