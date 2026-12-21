@@ -315,6 +315,8 @@ meson test -C build-debug --suite umbrielfx
 
 For a configured release build, enable tests first with `meson configure build-release -Dtests=enabled`.
 
+The three `protocol/syncobj_` checks require an explicit synchronization timeline. They declare `# harness: requires=drm` and report a skip under `WLR_RENDERER_FORCE_SOFTWARE=1`. Run `just check protocol/syncobj_` without that override to exercise them on hardware. Missing protocol support then fails the checks.
+
 Renderer ownership and descriptor stability need a real GPU, so that check is a tool rather than a suite entry: `umbrielfx-renderer-test` takes DRM render nodes as arguments, and `just gpu-test` passes every node the machine has. It then runs the checks in `tests/harness/gpu-checks/`, including scaled window capture through dmabuf buffers.
 
 ```sh

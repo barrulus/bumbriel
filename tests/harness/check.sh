@@ -342,6 +342,7 @@ detail() {
 row() {
   local status=$1 name=$2 duration=$3 text=${4:-}
   local colour=$C_PASS
+  [[ $status == SKIP ]] && colour=$C_RUN
   [[ $status == FAIL ]] && colour="${C_FAIL}${C_BOLD}"
   ((TTY)) && printf '\r\e[2K'
   printf '  %s%s%s %-*s %s%7s%s\n' "$colour" "$status" "$C_OFF" "$NAME_WIDTH" "$name" "$C_DIM" "$duration" "$C_OFF"
@@ -739,6 +740,12 @@ run_one() {
 
   local check_start
   check_start=$(now_us)
+  # The forced software renderer has no DRM fd. Hardware runs must still fail
+  # if the compositor unexpectedly stops advertising the required protocols.
+  if [[ ${WLR_RENDERER_FORCE_SOFTWARE:-} == 1 ]] && grep -qx '# harness: requires=drm' "$CHECKS_DIR/$name.sh"; then
+    publish "$prefix" skip "$check_start" "requires a DRM render node (forced software renderer)"
+    return 0
+  fi
   local cursor_theme
   cursor_theme=$(check_xcursor_theme "$name")
 
@@ -797,6 +804,11 @@ report_one() {
   [[ -f $prefix.status ]] && status=$(< "$prefix.status")
   [[ -f $prefix.out ]] && text=$(< "$prefix.out")
   [[ -f $prefix.time ]] && duration=$(< "$prefix.time")
+  if [[ $status == skip ]]; then
+    row SKIP "$name" "$duration" "$text"
+    skipped=$((skipped + 1))
+    return 0
+  fi
   DURATION[$name]=${duration%s}
   if ((status == 0)); then
     row PASS "$name" "$duration" "$text"
@@ -914,6 +926,7 @@ print_slowest() {
 header
 suite_start=$(now_us)
 passed=0
+skipped=0
 FAILED_NAMES=()
 
 while ((REPORTED < ${#SELECTED[@]})); do
@@ -949,6 +962,9 @@ save_durations
 printf '\n'
 print_slowest
 print_over_budget
+if ((skipped > 0)); then
+  echo "  $skipped skipped (forced software renderer)"
+fi
 if ((failed > 0)); then
   printf '%s\n' "  ${C_FAIL}${C_BOLD}${failed} failed${C_OFF} ${C_DIM}·${C_OFF} $passed passed ${C_DIM}·${C_OFF} ${C_DIM}${total_time}${C_OFF}"
   for index in "${!FAILED_NAMES[@]}"; do
