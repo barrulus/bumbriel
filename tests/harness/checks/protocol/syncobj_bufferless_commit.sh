@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# harness: requires=drm
 # A client that sets linux-drm-syncobj points on a commit without a buffer stays connected, and the dropped release
 # point is never signalled, so it cannot complete a cached buffer's release point or a pending acquire point, through
 # the same import or a second one. The buffers go to a synchronized subsurface whose parent does not commit again, so

@@ -188,7 +188,7 @@ if test_systemd.found() and dbus_run_session.found()
     dependencies: [umbriel_core_dep, test_systemd],
   )
   unit_test_targets += locked_hint_test
-  test('locked-hint', dbus_run_session, args: ['--', locked_hint_test])
+  test('locked-hint', dbus_run_session, args: ['--config-file', files('locked_hint.conf'), '--', locked_hint_test])
 endif
 
 # Harness helper, not a unit test: drives virtual pointer and modifier input against a running compositor. The headless backend has no input devices, so protocol

@@ -144,6 +144,7 @@ def main():
         assert bus_sender, "dbus-send is required"
         runtime_variables = (
             "LD_LIBRARY_PATH", "LIBGL_DRIVERS_PATH", "GBM_BACKENDS_PATH", "__EGL_VENDOR_LIBRARY_FILENAMES",
+            "WLR_RENDERER_FORCE_SOFTWARE", "LIBGL_ALWAYS_SOFTWARE",
             "MESA_LOADER_DRIVER_OVERRIDE", "WLR_RENDERER", "EGL_PLATFORM", "ASAN_OPTIONS", "LSAN_OPTIONS",
         )
         environment = {name: os.environ[name] for name in runtime_variables if name in os.environ}

@@ -315,6 +315,8 @@ meson test -C build-debug --suite umbrielfx
 
 For a configured release build, enable tests first with `meson configure build-release -Dtests=enabled`.
 
+The three `protocol/syncobj_` checks require an explicit synchronization timeline. They declare `# harness: requires=drm` and report a skip under `WLR_RENDERER_FORCE_SOFTWARE=1`. Run `just check protocol/syncobj_` without that override to exercise them on hardware. Missing protocol support then fails the checks.
+
 Renderer ownership and descriptor stability need a real GPU, so that check is a tool rather than a suite entry: `umbrielfx-renderer-test` takes DRM render nodes as arguments, and `just gpu-test` passes every node the machine has. It then runs the checks in `tests/harness/gpu-checks/`, including scaled window capture through dmabuf buffers.
 
 ```sh
@@ -348,7 +350,7 @@ Leak detection is off because Mesa leaks its EGL display setup on every renderer
 
 Reports go to stderr, which for `just run asan` is the parent terminal. Where stderr is not readable, as in a session started by a display manager, redirect them: `ASAN_OPTIONS=log_path=/var/tmp/umbriel-asan just run asan` writes `/var/tmp/umbriel-asan.<pid>` instead.
 
-An ASan build still links `jemalloc` when it is installed, since `-Djemalloc` is independent of `b_sanitize`, but `libasan` precedes it in the link order and services every allocation. The `jemalloc: narenas=...` startup record in an ASan build therefore describes an allocator nothing uses; configure with `-Djemalloc=disabled` to drop it.
+ASan builds omit `jemalloc` when `-Djemalloc=auto`; explicitly enabling it with AddressSanitizer is rejected. Allocation and sized-free entry points must use the same allocator. With the pinned GLib and jemalloc, linking both can send a GLib sized free to jemalloc for memory allocated by ASan and crash before `main`.
 
 ### Profiling
 

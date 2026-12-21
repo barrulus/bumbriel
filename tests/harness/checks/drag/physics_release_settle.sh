@@ -72,6 +72,8 @@ read -r wx wy ww wh < <(window_by_title ring-cut | jq -r '"\(.x) \(.y) \(.w) \(.
 gx=$((wx + 40))
 gy=$((wy + 40))
 dx=$((1080 - wx))
+# Freeze before moving so a slow frame cannot settle the sheet while the pointer helper starts up.
+"$UMBRIEL" clock-freeze
 pointer_hold 2560 720 move "$gx" "$gy" mod super press "$BTN_LEFT" \
   move $((gx + dx / 3)) "$gy" \
   move $((gx + 2 * dx / 3)) "$gy" \
@@ -99,7 +101,6 @@ stats() { # $1 = label: red/green counts near the shared edge on both outputs
   esac
 }
 
-"$UMBRIEL" clock-freeze
 "$UMBRIEL" clock-advance 16 > /dev/null
 stats held
 pointer_release
@@ -152,11 +153,11 @@ echo "a released sheet keeps drawing across the shared edge until the deform set
 # re-homes it onto the destination layer. Both are the release's resting
 # re-home and must wait for the settle just the same; a transfer that lands
 # immediately cuts the trailing sheet on the home side of the edge.
+"$UMBRIEL" clock-freeze
 pointer_hold 2560 720 move 1120 "$gy" mod super press "$BTN_LEFT" \
   move 1180 "$gy" \
   move 1250 "$gy" \
   move 1320 "$gy" -- release "$BTN_LEFT" mod none
-"$UMBRIEL" clock-freeze
 "$UMBRIEL" clock-advance 16 > /dev/null
 stats bheld
 pointer_release

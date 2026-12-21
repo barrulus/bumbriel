@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# harness: requires=drm
 # A client that commits explicitly synchronized buffers to a synchronized subsurface whose parent does not commit again
 # gets a cached buffer's release point signalled once a later cached commit replaces it, since wlroots then applies both
 # in one pass. Firefox renders a prompt panel this way with three swapchain buffers, then blocks on their release
