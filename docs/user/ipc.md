@@ -65,7 +65,7 @@ Programs run an [action](actions.md) with a typed request instead of the words p
 | `<anchor> <x> <y> [--window <window-id>]`                | `anchor`: string; `x`, `y`: integers; optional `window`: string                                                                                                                                                                                                                           |
 | `<delta-x> <delta-y> [--window <window-id>]`             | `dx`, `dy`: integers; optional `window`: string                                                                                                                                                                                                                                           |
 
-`umbriel msg screenshot-output DP-1` sends `{"cmd":"action","action":"screenshot-output","output":"DP-1"}`. Adding `--pipe '<command>'` sets the optional `pipe` field. The reply acknowledges the request; encoding and delivery run asynchronously. For `screenshot-region` the [selector](actions.md#screenshots) uses the frozen or live desktop and delivery waits for confirmation. A second request while selecting or processing the image returns an error.
+`umbriel msg screenshot-output DP-1` sends `{"cmd":"action","action":"screenshot-output","output":"DP-1"}`. Adding `--pipe '<command>'` sets the optional `pipe` field. The reply acknowledges the request. Encoding and delivery run asynchronously. For `screenshot-region`, the [selector](actions.md#screenshots) waits for confirmation by default. Enter uses the requested destinations. Space does the same unless it is the region modifier. Without `--pipe`, Ctrl+C copies the region to the clipboard only. Set [`screenshot.confirm_region`](configuration.md#screenshot) to `false` to capture on mouse release. A second request while selecting or processing the image returns an error.
 
 `workspace-move-to-output` requires a `destination` string (connector, monitor identity, or `current`). Optional `workspace` and `output` fields select the source as in `workspace-switch`, without `create` or `pull`; `output` requires a position `workspace`.
 
@@ -110,6 +110,8 @@ Window state follows what Umbriel has decided, ahead of the client's redraw, the
 Workspace entries include a stable ID, display name, index, output, layout, occupancy, and active and focused states. The `layout` field is `"scrolling"`, `"dwindle"`, `"master"`, or `"stacking"`. Use the `named` boolean instead of guessing from the display name; an explicitly named workspace may still be called `"2"`. `window_count` counts its mapped windows. Pinned windows belong to the output, so neither `occupied` nor `window_count` includes them. `focused_window` is the ID of the window it last focused (`""` when none), `urgent` is set while any of its windows is urgent, and `layout_override` is set while a runtime `workspace-set-layout` replaces the configured layout.
 
 The `previous` boolean marks the previous active workspace on each output, using the same history as `back_and_forth`. It is false for every workspace on an output before its first switch or after its previous workspace is removed. This field is also included in `workspaces` event snapshots.
+
+Use `umbriel workspace-activate ws-7 DP-1` (`{"cmd":"workspace-activate","args":["ws-7","DP-1"]}`) with the `id` and `output` from the same workspace entry. It focuses that output and activates exactly that workspace, even with `back_and_forth` enabled. It never creates or moves a workspace. If the workspace disappeared or moved to another output, the request fails without changing focus.
 
 Layer entries describe layer-shell surfaces such as panels, launchers, and wallpapers: `layer`, `namespace`, `output`, `mapped`, `pid`, `keyboard_interactivity` (`none`, `exclusive`, or `on_demand`), `focused` while the surface holds the keyboard, `exclusive_zone`, `anchor` (the anchored edges), `margin`, and the arranged geometry `x`, `y`, `w`, and `h` in layout coordinates.
 
@@ -203,7 +205,11 @@ Floating-window moves and windows carried by `xdg-toplevel-drag-v1` are reported
 
 An unknown family returns an error and closes the subscription.
 
-The `overview` payload contains `open` and `mode` (`"workspaces"` or `"spread"`). `open` becomes false when closing starts.
+The `overview` payload contains `open` and `mode` (`"workspaces"`, `"spread"` or `"switcher"`). `open` becomes false when closing starts.
+
+The `keyboard_layout` payload contains `names` and the zero-based `current_index`. It is `null` when no physical keyboard has a usable layout, including on subscription and when the last keyboard disconnects.
+
+The `window-switcher-cycle` and `window-switcher-hold` actions accept optional `scope` (`"all"`, `"output"`, `"workspace"` or `"current"`) and `reverse` (boolean, default `false`) fields. For example, `umbriel msg window-switcher-cycle current reverse` steps backward on the current workspace.
 
 ### Screencast payload
 
@@ -248,7 +254,7 @@ The `theme` event mirrors `[colors]`, `[colors.border]`, `[colors.overview]`, an
       "workspace_background": "#00000044",
       "badge": "#7AA3FFFF"
     },
-    "corner_radius": 10
+    "corner_radius": 12
   }
 }
 ```
@@ -374,6 +380,12 @@ umbriel completions fish | source        # fish
 Completion covers every action and its arguments, every IPC subcommand and its flags, the `config` subcommands (`validate`, `schema`, `set`, `get`, `unset`, `dump`), `subscribe` event names, and `completions` shells. Action arguments complete the vocabulary their parser accepts: layout modes and `toggle` sequences, window regions, stacking anchors, `normal`/`tabbed`, scratchpad and submap names, effect preset and pool names, and `--output`/`--window`/`--index`/`--create`/`--pull`/`--all` flags that the action takes.
 
 Configured names (outputs, workspaces, scratchpads, submaps, effect presets and pools) come from the configuration file and need no session. Output names, window ids, workspace names, and effect pool names also come from the running compositor when it answers within a 120 ms budget that covers the whole request (connect, send, and reply); a stopped or absent compositor simply leaves those arguments out. Set `UMBRIEL_COMPLETE_LIVE=0` to skip that query entirely. `umbriel complete -- <word>...` is the callback the scripts use: it prints `candidate<TAB>description` lines, or exits 2 for a path (`-c`) and 3 for a command line (`spawn`, the startup `-s` flag), which the shell completes itself.
+
+## Xwayland settings
+
+Use `umbriel xwayland-settings "Example Sans 11.25" "Example"` (`{"cmd":"xwayland-settings","args":["Example Sans 11.25","Example"]}`) to publish an interface font and icon theme to X11 applications through XSETTINGS. This requires [Xwayland and its XSETTINGS manager](configuration.md#general).
+
+Each call replaces both names for the current compositor session. Use an empty string to remove either setting. The font is a Pango description with a size in points. Umbriel already accounts for output scale in the announced DPI. You can set these names before the first X11 application starts.
 
 ## Virtual outputs
 

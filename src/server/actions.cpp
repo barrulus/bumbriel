@@ -2330,6 +2330,20 @@ namespace umbriel {
       return true;
     }
 
+    bool actionWindowSwitcher(Server& server, const Keybind& bind, std::string* /*error*/) {
+      if (bind.action == KeybindAction::WindowSwitcherClose) {
+        server.overview()->cancelSwitcher();
+        return true;
+      }
+      const auto* arg = payloadIf<WindowSwitcherArg>(bind);
+      server.overview()->cycleSwitcher(
+          arg != nullptr && arg->reverse, bind.action == KeybindAction::WindowSwitcherHold, server.keyboardModifiers(),
+          arg == nullptr ? std::string_view{} : std::string_view{arg->scope},
+          bind.action == KeybindAction::WindowSwitcherOpen
+      );
+      return true;
+    }
+
     bool actionCheatsheetToggle(Server& server, const Keybind& /*bind*/, std::string* /*error*/) {
       if (Cheatsheet* sheet = server.overlays().cheatsheet()) {
         sheet->toggle();
@@ -2601,6 +2615,10 @@ namespace umbriel {
         &actionOverviewToggle,
         &actionOverviewOpen,
         &actionOverviewClose,
+        &actionWindowSwitcher,
+        &actionWindowSwitcher,
+        &actionWindowSwitcher,
+        &actionWindowSwitcher,
         &actionCheatsheetToggle,
         &actionCheatsheetOpen,
         &actionCheatsheetClose,
@@ -2735,6 +2753,31 @@ namespace umbriel {
     static_assert(everyActionHasHandler());
 
   } // namespace
+
+  bool activateWorkspaceById(Server& server, std::string_view id, const std::string& output) {
+    Output* target = server.outputFromName(output);
+    if (target == nullptr || output != target->wlr()->name || target->workspaceGroup() == nullptr) {
+      return false;
+    }
+    WorkspaceGroup* group = target->workspaceGroup();
+    for (size_t i = 0; i < group->workspaceCount(); ++i) {
+      Workspace* workspace = group->workspaceAt(i);
+      if (workspace->id() != id) {
+        continue;
+      }
+      // An exact target must not toggle back to the previous workspace (workspace/global_identity).
+      if (group->active() != workspace) {
+        group->select(workspace);
+      } else {
+        server.refocus(target);
+      }
+      if (target->wlr() != server.preferredOutput()) {
+        warpToOutputCenter(server, *target);
+      }
+      return true;
+    }
+    return false;
+  }
 
   ActionHandlerFn actionHandlerFor(KeybindAction action) {
     const auto index = static_cast<size_t>(action);

@@ -259,6 +259,9 @@ namespace umbriel {
   }
 
   void Cursor::warpToConstraintHint(wlr_pointer_constraint_v1* constraint) {
+    if (m_lockedMotion.selectionOrigin) {
+      return;
+    }
     const auto hint = constraintHintPosition(constraint);
     if (!hint) {
       return;
@@ -273,6 +276,7 @@ namespace umbriel {
   }
 
   void Cursor::forgetAbsoluteDevice(const wlr_input_device* device) {
+    forgetSwitcherPresses(device);
     m_lockedMotion.positions.erase(device);
     if (m_lockedMotion.positions.empty()) {
       m_lockedMotion.hintBeforeRelative.reset();

@@ -215,9 +215,11 @@ struct fx_render_box_shadow_options {
 struct fx_effect_composite;
 
 struct fx_render_blur_pass_options {
+  const struct fx_shell_material* shell;
+  float shell_scale;
+  int shell_width, shell_height;
+  enum wl_output_transform shell_transform;
   const struct fx_effect_composite* backdrop;
-  const struct fx_effect_composite* materials;
-  size_t material_count;
   struct fx_render_texture_options tex_options;
   const struct fx_render_texture_options* mask_textures;
   size_t mask_texture_count;

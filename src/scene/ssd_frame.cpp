@@ -522,7 +522,8 @@ namespace umbriel {
     // Close snapshots copy client buffers, not the live combined blur node.
     // Retain the existing title-only snapshot blur even when its live SSD node
     // was suppressed by the shared frame path.
-    const bool sharedNative = m_blurOptions.frameTop > 0 && m_blurOptions.backdropEffect.empty();
+    const bool sharedNative = m_blurOptions.frameTop > 0
+        && effectRegistry().preset(m_blurOptions.backdropEffect, EffectKind::Backdrop) == nullptr;
     if (sharedNative || (m_blur != nullptr && m_blur->node.enabled && m_backdrop == nullptr)) {
       auto* copy = wlr_scene_blur_create(backgroundTree, m_background->width, m_background->height);
       if (copy != nullptr) {
