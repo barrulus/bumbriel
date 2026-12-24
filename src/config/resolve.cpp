@@ -688,6 +688,12 @@ namespace umbriel {
       if (rule.matchAtStartup && *rule.matchAtStartup != (uptimeMs < kStartupRuleDurationMs)) {
         continue;
       }
+      if (rule.backdropEffect) {
+        resolved.backdropEffect = rule.backdropEffect;
+      }
+      if (rule.cornerRadius) {
+        resolved.cornerRadius = rule.cornerRadius;
+      }
       if (rule.dimBehind) {
         resolved.dimBehind = rule.dimBehind;
       }

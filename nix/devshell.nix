@@ -40,7 +40,7 @@ pkgs.mkShell {
     nodejs
     imagemagick
     procps
-    util-linux # setsid for the harness; flock for the isolated glass-session launcher.
+    util-linux # setsid for the harness.
     xwayland
     wl-clipboard
   ];

@@ -1335,6 +1335,22 @@ dim = 0.5
   CHECK(containsDiagnostic(store, "unknown key overview.spread.dim"));
 }
 
+UMBRIEL_TEST(windowSwitcherRejectsUnknownStylesWithoutDroppingScope) {
+  const TempConfig file;
+  ConfigStore& store = umbriel::configStore();
+  store.setRootPath(file.path(), true);
+  file.write(R"(
+[overview.switcher]
+style = "tiles"
+show_all_outputs = false
+current_workspace_only = true
+)");
+  static_cast<void>(store.reload());
+  CHECK(containsDiagnostic(store, "ignoring overview.switcher.style"));
+  CHECK(!store.config().overview.switcher.showAllOutputs);
+  CHECK(store.config().overview.switcher.currentWorkspaceOnly);
+}
+
 UMBRIEL_TEST(overviewBackgroundBlurLoads) {
   const TempConfig file;
   ConfigStore& store = umbriel::configStore();
@@ -2966,6 +2982,20 @@ UMBRIEL_TEST(outputFocusAtStartupLoadsAndDefaultsOff) {
   CHECK(containsDiagnostic(store, "ignoring output.DP-1.focus_at_startup (expected boolean)"));
 }
 
+UMBRIEL_TEST(workspaceCaptureProtectionLoadsAndRefreshesOnReload) {
+  const TempConfig file;
+  ConfigStore& store = umbriel::configStore();
+  store.setRootPath(file.path(), true);
+  file.write("[[workspace]]\nname = \"private\"\nblock_capture = true\n");
+  CHECK(store.reload().success);
+  CHECK(store.config().workspaceRules.front().blockCapture.value_or(false));
+  file.write("[[workspace]]\nname = \"private\"\nblock_capture = false\n");
+  const auto changed = store.reload();
+  CHECK(changed.success);
+  CHECK(changed.effects.workspaceLayout);
+  CHECK(!store.config().workspaceRules.front().blockCapture.value_or(true));
+}
+
 UMBRIEL_TEST(globalWorkspaceDeclarationsValidateUniquenessAndFields) {
   const TempConfig file;
   ConfigStore& store = umbriel::configStore();
@@ -3431,15 +3461,25 @@ UMBRIEL_TEST(screenshotDestinationsReloadIndependently) {
   const TempConfig file;
   ConfigStore& store = umbriel::configStore();
   store.setRootPath(file.path(), true);
-  file.write("[screenshot]\npath = 'shot-%Y.png'\ncopy_to_clipboard = false\nfreeze_screen = false\n");
+  file.write(
+      "[screenshot]\npath = 'shot-%Y.png'\ncopy_to_clipboard = false\n"
+      "freeze_screen = false\nconfirm_region = false\n"
+      "region_modifier = 'space'\nregion_border_width = 2.5\nregion_dim_opacity = 0.25\n"
+  );
   CHECK(store.reload().success);
   CHECK(!store.config().screenshot.freezeScreen);
+  CHECK(!store.config().screenshot.confirmRegion);
+  CHECK(store.config().screenshot.regionModifier == umbriel::RegionModifier::Space);
+  CHECK_EQ(store.config().screenshot.regionBorderWidth, 2.5F);
+  CHECK_EQ(store.config().screenshot.regionDimOpacity, 0.25F);
   CHECK(!store.config().screenshot.copyToClipboard);
   CHECK(store.config().screenshot.saveToFile);
   CHECK_EQ(store.config().screenshot.path, std::string("shot-%Y.png"));
   file.write("[screenshot]\nsave_to_file = false\n");
   CHECK(store.reload().success);
   CHECK(store.config().screenshot.freezeScreen);
+  CHECK(store.config().screenshot.confirmRegion);
+  CHECK(store.config().screenshot.regionModifier == umbriel::RegionModifier::None);
   CHECK(store.config().screenshot.copyToClipboard);
   CHECK(!store.config().screenshot.saveToFile);
 }
@@ -6663,8 +6703,6 @@ UMBRIEL_TEST(persistedOverridesRejectRootIncludeAndSymlinkAliases) {
   std::filesystem::remove(symlinkAlias);
 }
 
-int main() { return RUN_TESTS(); }
-
 UMBRIEL_TEST(backdropInputIsOptInAndParticipatesInReloadEquality) {
   const TempConfigTree tree;
   tree.write("glass.glsl", "vec4 backdrop(vec2 uv) { return umbriel_sample_blurred(uv); }");
@@ -6715,40 +6753,6 @@ UMBRIEL_TEST(nativeCombinedBlurIsOptInAndReloadable) {
   CHECK(!store.config().appearance.blur.includeTitleBar);
 }
 
-UMBRIEL_TEST(overviewCarouselConfigurationLoadsIndependently) {
-  const TempConfig file;
-  ConfigStore& store = umbriel::configStore();
-  store.setRootPath(file.path(), true);
-  file.write(R"(
-[overview.carousel]
-enabled = true
-scale = 0.7
-max_elevation = 85
-backdrop = false
-)");
-  CHECK(store.reload().success);
-  const auto& carousel = store.config().overview.carousel;
-  CHECK(carousel.enabled);
-  CHECK_EQ(carousel.scale, 0.7);
-  CHECK_EQ(carousel.maxElevation, 85);
-  CHECK(!carousel.backdrop);
-  CHECK_EQ(store.config().overview.zoom, 0.5);
-}
-
-UMBRIEL_TEST(workspaceCaptureProtectionLoadsAndRefreshesOnReload) {
-  const TempConfig file;
-  ConfigStore& store = umbriel::configStore();
-  store.setRootPath(file.path(), true);
-  file.write("[[workspace]]\nname = \"private\"\nblock_capture = true\n");
-  CHECK(store.reload().success);
-  CHECK(store.config().workspaceRules.front().blockCapture.value_or(false));
-  file.write("[[workspace]]\nname = \"private\"\nblock_capture = false\n");
-  const auto changed = store.reload();
-  CHECK(changed.success);
-  CHECK(changed.effects.workspaceLayout);
-  CHECK(!store.config().workspaceRules.front().blockCapture.value_or(true));
-}
-
 UMBRIEL_TEST(materialPassesLoadReloadAndRejectAmbiguity) {
   const TempConfigTree tree;
   tree.write("head.glsl", "vec4 window(vec2 uv) { return umbriel_sample(uv); }");
@@ -6788,3 +6792,75 @@ UMBRIEL_TEST(materialPassesLoadReloadAndRejectAmbiguity) {
   CHECK(store.config().effects.presets[0].inert());
   CHECK(containsDiagnostic(store, "requires shader"));
 }
+
+UMBRIEL_TEST(layerBackdropsValidateAndRefreshTheMappedMaterial) {
+  const TempConfigTree tree;
+  tree.write("lens.glsl", "vec4 backdrop(vec2 uv) { return umbriel_sample_blurred(uv); }");
+  const std::string base = R"(
+[effects.preset.lens]
+kind = "backdrop"
+shader = "lens.glsl"
+[effects.preset.lens.glass]
+refraction = -70
+bezel = 44
+dispersion = 0.08
+highlight = 0.8
+outline = 0.25
+tint = "#FF000080"
+)";
+  const std::string rules = R"(
+[[layer_rule]]
+backdrop_effect = "lens"
+corner_radius = 8
+[[layer_rule]]
+match.namespace = "panel"
+backdrop_effect = "off"
+[[layer_rule]]
+backdrop_effect = "missing"
+)";
+  tree.write("config.toml", base);
+  ConfigStore& store = umbriel::configStore();
+  store.setRootPath(tree.path("config.toml"), true);
+  CHECK(store.reload().success);
+  tree.write("config.toml", base + rules);
+  const auto added = store.reload();
+  CHECK(added.success && added.effects.effects && added.effects.layerEffects);
+  const auto& cfg = store.config();
+  CHECK(containsDiagnostic(store, "missing"));
+  CHECK(!cfg.layerRules.at(2).backdropEffect);
+  const auto bar = umbriel::resolveLayerRules(cfg, "bar", umbriel::LayerShellLayer::Top, 0);
+  CHECK(bar.backdropEffect == "lens" && bar.cornerRadius == 8);
+  CHECK(umbriel::resolveLayerRules(cfg, "panel", umbriel::LayerShellLayer::Top, 0).backdropEffect == "off");
+  const auto& preset = cfg.effects.presets.at(0);
+  CHECK_EQ(preset.backdropInput.padding, 76);
+  CHECK(preset.glass && preset.glass->bezel == 44 && preset.glass->refraction == -70);
+  CHECK(preset.glass->highlight == 0.8 && preset.glass->outline == 0.25);
+  CHECK(preset.glass->tint[0] == 1.0F && preset.glass->tint[1] == 0.0F);
+  tree.write("config.toml", base.substr(0, base.find("outline")) + "outline = 2.0\n" + rules);
+  const auto changed = store.reload();
+  CHECK(changed.success && changed.effects.effects && changed.effects.layerEffects);
+  CHECK(containsDiagnostic(store, "outline"));
+  CHECK(store.config().effects.presets.at(0).glass->outline == 1.0);
+}
+
+UMBRIEL_TEST(overviewCarouselConfigurationLoadsIndependently) {
+  const TempConfig file;
+  ConfigStore& store = umbriel::configStore();
+  store.setRootPath(file.path(), true);
+  file.write(R"(
+[overview.carousel]
+enabled = true
+scale = 0.7
+max_elevation = 85
+backdrop = false
+)");
+  CHECK(store.reload().success);
+  const auto& carousel = store.config().overview.carousel;
+  CHECK(carousel.enabled);
+  CHECK_EQ(carousel.scale, 0.7);
+  CHECK_EQ(carousel.maxElevation, 85);
+  CHECK(!carousel.backdrop);
+  CHECK_EQ(store.config().overview.zoom, 0.5);
+}
+
+int main() { return RUN_TESTS(); }

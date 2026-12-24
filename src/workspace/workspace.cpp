@@ -13,6 +13,7 @@
 #include "overview/overview.h"
 #include "scene/effect_registry.h"
 #include "scene/ssd_frame_geometry.h"
+#include "scene/update_batch.h"
 #include "server/server.h"
 #include "view/floating.h"
 #include "view/registry.h"
@@ -324,9 +325,6 @@ namespace umbriel {
   }
 
   void Workspace::detachFromGroup() {
-    if (!m_captureOutput) {
-      rememberCaptureContext();
-    }
     endSwitchTransition();
     endLayoutMotion();
     discardCloseSnapshots();
@@ -399,12 +397,7 @@ namespace umbriel {
     }
     if (m_displacedWorkspace) {
       // A temporary refuge keeps the original workspace policy, just as it keeps the original layout.
-      const DisplacedWorkspace& origin = *m_displacedWorkspace;
-      const OutputIdentity identity = origin.identity();
-      return resolveWorkspaceCaptureBlocked(
-          config(), origin.workspaceNamed ? std::optional<std::string_view>{origin.workspaceName} : std::nullopt,
-          origin.workspaceIndex, &identity
-      );
+      return m_displacedWorkspace->captureBlocked(config());
     }
     const bool useSavedContext = m_captureOutput && (m_group == nullptr || m_displacedFrom);
     std::optional<OutputIdentity> identity;
@@ -2055,12 +2048,15 @@ namespace umbriel {
       member.view->raiseToTop();
       openingViews.push_back(member.view);
     }
-    for (const Member& member : stableViews) {
-      // A client may still owe the buffer for a completed resize. Remove the view from any old motion, then retain the
-      // compositor-owned endpoint until that exact configure and size have committed.
-      releaseLayoutMotion(member.view);
-      member.view->completeLayoutMotion(member.to);
-      syncViewPresentation(member.view);
+    {
+      const SceneUpdateBatch batch(m_server->scene());
+      for (const Member& member : stableViews) {
+        // A client may still owe the buffer for a completed resize. Remove the view from any old motion, then retain
+        // the compositor-owned endpoint until that exact configure and size have committed.
+        releaseLayoutMotion(member.view);
+        member.view->completeLayoutMotion(member.to);
+        syncViewPresentation(member.view);
+      }
     }
 
     // A running or held motion heading for the same layout keeps going; anything else restarts from the current boxes.
@@ -2110,6 +2106,7 @@ namespace umbriel {
       m_motion.openers.clear();
     }
     if (!animateMove && !wait) {
+      const SceneUpdateBatch batch(m_server->scene());
       endLayoutMotion();
       for (const Member& member : members) {
         member.view->presentTiledBox(member.to);
@@ -2341,6 +2338,7 @@ namespace umbriel {
     const double position = timeline(m_motion.progress, m_motion.progressPhysics, m_motion.geometryCurve);
     const double size =
         m_motion.size.animating() ? timeline(m_motion.size, m_motion.sizePhysics, m_motion.sizeCurve) : 1.0;
+    const SceneUpdateBatch batch(m_server->scene());
     for (const LayoutMotion::ViewEntry& entry : m_motion.views) {
       if (entry.view->mapped() && m_layout->columnOf(entry.view) >= 0) {
         entry.view->presentTiledBox(interpolatePresentationBox(

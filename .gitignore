@@ -29,6 +29,6 @@ result-*
 # Docs formatter dependencies
 /tools/remark/node_modules/
 
-# Python benchmark helpers
+# Python caches
 __pycache__/
 *.pyc

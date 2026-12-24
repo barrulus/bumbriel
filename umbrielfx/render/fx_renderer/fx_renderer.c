@@ -131,6 +131,8 @@ static inline void free_shaders(struct fx_renderer* renderer) {
   glDeleteProgram(renderer->shaders.blur2_composite_corners.blur.base.program);
   glDeleteProgram(renderer->shaders.blur2_with_effects_composite.blur.base.program);
   glDeleteProgram(renderer->shaders.blur2_with_effects_composite_corners.blur.base.program);
+  glDeleteProgram(renderer->shaders.shell_blur.composite.blur.base.program);
+  glDeleteProgram(renderer->shaders.shell_fill.composite.blur.base.program);
   glDeleteProgram(renderer->effect_light_program);
   pop_fx_debug(renderer);
 }
@@ -331,82 +333,6 @@ GLuint fx_renderer_get_buffer_fbo(struct wlr_renderer* wlr_renderer, struct wlr_
   return fbo;
 }
 
-void fx_renderer_set_stage_profiling(struct wlr_renderer* renderer, bool enabled) {
-  fx_get_renderer(renderer)->stage_profiling = enabled;
-}
-
-int fx_render_stage_begin(struct fx_render_timer* timer, enum fx_render_stage stage) {
-  if (timer == NULL || timer->stages == NULL) {
-    return -1;
-  }
-  struct fx_stage_queries* queries = timer->stages;
-  if (queries->count == FX_STAGE_QUERY_CAPACITY) {
-    queries->invalid = true;
-    return -1;
-  }
-  const unsigned index = queries->count++;
-  queries->stages[index] = stage;
-  timer->renderer->procs.glGenQueriesEXT(2, queries->ids[index]);
-  timer->renderer->procs.glQueryCounterEXT(queries->ids[index][0], GL_TIMESTAMP_EXT);
-  return (int)index;
-}
-
-void fx_render_stage_end(struct fx_render_timer* timer, int index) {
-  if (index < 0) {
-    return;
-  }
-  timer->renderer->procs.glQueryCounterEXT(timer->stages->ids[index][1], GL_TIMESTAMP_EXT);
-  timer->stages->ended[index] = true;
-}
-
-bool fx_render_timer_get_stage_times(struct wlr_render_timer* wlr_timer, struct fx_render_stage_times* times) {
-  if (wlr_timer == NULL || !wlr_render_timer_is_fx(wlr_timer)) {
-    return false;
-  }
-  struct fx_render_timer* timer = fx_get_render_timer(wlr_timer);
-  const struct fx_stage_queries* queries = timer->stages;
-  if (queries == NULL || queries->invalid || timer->disjoint) {
-    return false;
-  }
-  struct fx_renderer* renderer = timer->renderer;
-  struct wlr_egl_context prev_ctx;
-  wlr_egl_make_current(renderer->egl, &prev_ctx);
-  GLint disjoint = GL_FALSE;
-  glGetIntegerv(GL_GPU_DISJOINT_EXT, &disjoint);
-  timer->disjoint |= disjoint != GL_FALSE;
-  bool valid = !timer->disjoint;
-  struct fx_render_stage_times result = {0};
-  for (unsigned i = 0; valid && i < queries->count; i++) {
-    if (!queries->ended[i]) {
-      valid = false;
-      break;
-    }
-    GLuint64 stamps[2];
-    for (int end = 0; end < 2; end++) {
-      GLuint available = GL_FALSE;
-      renderer->procs.glGetQueryObjectuivEXT(queries->ids[i][end], GL_QUERY_RESULT_AVAILABLE_EXT, &available);
-      if (available != GL_TRUE) {
-        valid = false;
-        break;
-      }
-      renderer->procs.glGetQueryObjectui64vEXT(queries->ids[i][end], GL_QUERY_RESULT_EXT, &stamps[end]);
-    }
-    if (valid) {
-      if (stamps[1] < stamps[0]) {
-        valid = false;
-        break;
-      }
-      result.nanoseconds[queries->stages[i]] += stamps[1] - stamps[0];
-      result.calls[queries->stages[i]]++;
-    }
-  }
-  wlr_egl_restore_context(&prev_ctx);
-  if (valid) {
-    *times = result;
-  }
-  return valid;
-}
-
 static struct wlr_render_timer* fx_render_timer_create(struct wlr_renderer* wlr_renderer) {
   struct fx_renderer* renderer = fx_get_renderer(wlr_renderer);
   if (!renderer->exts.EXT_disjoint_timer_query) {
@@ -420,13 +346,6 @@ static struct wlr_render_timer* fx_render_timer_create(struct wlr_renderer* wlr_
   }
   timer->base.impl = &render_timer_impl;
   timer->renderer = renderer;
-  if (renderer->stage_profiling) {
-    timer->stages = calloc(1, sizeof(*timer->stages));
-    if (timer->stages == NULL) {
-      free(timer);
-      return NULL;
-    }
-  }
 
   struct wlr_egl_context prev_ctx;
   wlr_egl_make_current(renderer->egl, &prev_ctx);
@@ -443,10 +362,9 @@ static int fx_get_render_time(struct wlr_render_timer* wlr_timer) {
   struct wlr_egl_context prev_ctx;
   wlr_egl_make_current(renderer->egl, &prev_ctx);
 
-  GLint disjoint = GL_FALSE;
-  glGetIntegerv(GL_GPU_DISJOINT_EXT, &disjoint);
-  timer->disjoint |= disjoint != GL_FALSE;
-  if (timer->disjoint) {
+  GLint64 disjoint;
+  renderer->procs.glGetInteger64vEXT(GL_GPU_DISJOINT_EXT, &disjoint);
+  if (disjoint) {
     wlr_log(WLR_ERROR, "a disjoint operation occurred and the render timer is invalid");
     wlr_egl_restore_context(&prev_ctx);
     return -1;
@@ -454,7 +372,7 @@ static int fx_get_render_time(struct wlr_render_timer* wlr_timer) {
 
   GLuint available = GL_FALSE;
   renderer->procs.glGetQueryObjectuivEXT(timer->id, GL_QUERY_RESULT_AVAILABLE_EXT, &available);
-  if (available != GL_TRUE) {
+  if (!available) {
     wlr_log(WLR_ERROR, "timer was read too early, gpu isn't done!");
     wlr_egl_restore_context(&prev_ctx);
     return -1;
@@ -476,12 +394,6 @@ static void fx_render_timer_destroy(struct wlr_render_timer* wlr_timer) {
   struct wlr_egl_context prev_ctx;
   wlr_egl_make_current(renderer->egl, &prev_ctx);
   renderer->procs.glDeleteQueriesEXT(1, &timer->id);
-  if (timer->stages != NULL) {
-    for (unsigned i = 0; i < timer->stages->count; i++) {
-      renderer->procs.glDeleteQueriesEXT(2, timer->stages->ids[i]);
-    }
-    free(timer->stages);
-  }
   wlr_egl_restore_context(&prev_ctx);
   free(timer);
 }
@@ -715,6 +627,11 @@ static bool link_shaders(struct fx_renderer* renderer) {
     wlr_log(WLR_ERROR, "Could not link blur2_with_effects_composite_corners shader");
     goto error;
   }
+  if (!link_shell_composite_program(&renderer->shaders.shell_blur, true)
+      || !link_shell_composite_program(&renderer->shaders.shell_fill, false)) {
+    wlr_log(WLR_ERROR, "Could not link shell material shaders");
+    goto error;
+  }
 
   return true;
 
@@ -827,12 +744,11 @@ struct wlr_renderer* fx_renderer_create_egl(struct wlr_egl* egl) {
     load_gl_proc(&renderer->procs.glGenQueriesEXT, "glGenQueriesEXT");
     load_gl_proc(&renderer->procs.glDeleteQueriesEXT, "glDeleteQueriesEXT");
     load_gl_proc(&renderer->procs.glQueryCounterEXT, "glQueryCounterEXT");
-    // Use the core GLES 3 availability query. Some drivers expose a non-NULL
-    // signed EXT entry point that leaves the output untouched in GLES contexts.
-    load_gl_proc(&renderer->procs.glGetQueryObjectuivEXT, is_gles3 ? "glGetQueryObjectuiv" : "glGetQueryObjectuivEXT");
+    // NVIDIA's GLES driver lacks glGetQueryObjectivEXT, and from GLES 3.0 on the extension leaves
+    // glGetInteger64vEXT optional. eglGetProcAddress still returns a no-op stub for either, so pick
+    // entry points the driver must provide instead of testing for NULL.
+    load_gl_proc(&renderer->procs.glGetQueryObjectuivEXT, "glGetQueryObjectuivEXT");
     load_gl_proc(&renderer->procs.glGetQueryObjectui64vEXT, "glGetQueryObjectui64vEXT");
-    // A non-NULL extension entry point may be a dispatch stub even when the
-    // context implements the core function instead (notably NVIDIA GLES 3).
     load_gl_proc(&renderer->procs.glGetInteger64vEXT, is_gles3 ? "glGetInteger64v" : "glGetInteger64vEXT");
     TRACY_FN(load_gl_proc(&renderer->procs.glGetQueryivEXT, "glGetQueryivEXT");)
   }

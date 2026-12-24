@@ -1,4 +1,3 @@
-// WALLPAPER_PNG loads a cover-fitted static PNG on BACKGROUND at physical output resolution.
 // Maps a top exclusive zone, a full-output background layer when the height is zero, or a 200x200 bottom-layer or
 // red overlay-layer square. It stays mapped until that output closes the layer surface. `keyboard=none|on-demand|
 // exclusive` picks the layer surface's keyboard interactivity, and every keyboard enter and leave the surface receives
@@ -7,6 +6,7 @@
 // `popup-on-release` batches the release until the pointer frame and anchors its menu at the last valid position.
 // `popup-color=<ARGB>` paints that menu in a premultiplied colour, so a translucent menu can show what lies below it.
 // LAYER_CONTROL enables stdin commands: frames LABEL COUNT, color LABEL AARRGGBB, child-color LABEL AARRGGBB,
+// blur LABEL [X Y WIDTH HEIGHT]... commits a region, with no rectangles clearing it.
 // child-move LABEL X Y, and margins LABEL TOP RIGHT BOTTOM LEFT. Each prints done after its frame callbacks arrive.
 // unmap LABEL and map LABEL unmap the surface and map it again; they print nothing.
 // popup-resize LABEL WIDTH HEIGHT overlaps two reposition requests and waits for its own token before redrawing.
@@ -19,11 +19,10 @@
 #include "wlr-layer-shell-unstable-v1-client-protocol.h"
 #undef namespace
 
-#include "viewporter-client-protocol.h"
+#include "ext-background-effect-v1-client-protocol.h"
 #include "xdg-shell-client-protocol.h"
 
 #include <algorithm>
-#include <cairo.h>
 #include <cerrno>
 #include <cstdint>
 #include <cstdio>
@@ -44,8 +43,6 @@ namespace {
   struct Output {
     wl_output* resource = nullptr;
     std::string name;
-    int width = 0;
-    int height = 0;
   };
 
   struct Buffer {
@@ -59,10 +56,8 @@ namespace {
   struct State {
     wl_display* display = nullptr;
     wl_compositor* compositor = nullptr;
-    wp_viewporter* viewporter = nullptr;
-    wp_viewport* viewport = nullptr;
-    cairo_surface_t* wallpaper = nullptr;
-    Output* wallpaperOutput = nullptr;
+    ext_background_effect_manager_v1* blurManager = nullptr;
+    ext_background_effect_surface_v1* blur = nullptr;
     wl_shm* shm = nullptr;
     wl_subcompositor* subcompositor = nullptr;
     zwlr_layer_shell_v1* layerShell = nullptr;
@@ -113,13 +108,7 @@ namespace {
 
   void
   outputGeometry(void*, wl_output*, int32_t, int32_t, int32_t, int32_t, int32_t, const char*, const char*, int32_t) {}
-  void outputMode(void* data, wl_output*, uint32_t flags, int32_t width, int32_t height, int32_t) {
-    if ((flags & WL_OUTPUT_MODE_CURRENT) != 0) {
-      auto& output = *static_cast<Output*>(data);
-      output.width = width;
-      output.height = height;
-    }
-  }
+  void outputMode(void*, wl_output*, uint32_t, int32_t, int32_t, int32_t) {}
   void outputDone(void*, wl_output*) {}
   void outputScale(void*, wl_output*, int32_t) {}
   void outputName(void* data, wl_output*, const char* name) {
@@ -153,22 +142,6 @@ namespace {
       return buffer;
     }
     std::fill_n(static_cast<uint32_t*>(buffer.pixels), buffer.size / sizeof(uint32_t), state.fillColor);
-    if (state.wallpaper != nullptr) {
-      cairo_surface_t* target = cairo_image_surface_create_for_data(
-          static_cast<unsigned char*>(buffer.pixels), CAIRO_FORMAT_ARGB32, width, height, stride
-      );
-      cairo_t* cr = cairo_create(target);
-      const int iw = cairo_image_surface_get_width(state.wallpaper);
-      const int ih = cairo_image_surface_get_height(state.wallpaper);
-      const double scale = std::max(static_cast<double>(width) / iw, static_cast<double>(height) / ih);
-      cairo_translate(cr, (width - iw * scale) / 2, (height - ih * scale) / 2);
-      cairo_scale(cr, scale, scale);
-      cairo_set_source_surface(cr, state.wallpaper, 0, 0);
-      cairo_paint(cr);
-      cairo_destroy(cr);
-      cairo_surface_flush(target);
-      cairo_surface_destroy(target);
-    }
     wl_shm_pool* pool = wl_shm_create_pool(state.shm, fd, static_cast<int>(buffer.size));
     buffer.resource = wl_shm_pool_create_buffer(pool, 0, width, height, stride, WL_SHM_FORMAT_ARGB8888);
     wl_shm_pool_destroy(pool);
@@ -240,6 +213,20 @@ namespace {
       if (state.requestedFrames <= 0) {
         command.setstate(std::ios::failbit);
       }
+    } else if (action == "blur" && state.blurManager != nullptr) {
+      if (state.blur == nullptr) {
+        state.blur = ext_background_effect_manager_v1_get_background_effect(state.blurManager, state.surface);
+      }
+      wl_region* region = wl_compositor_create_region(state.compositor);
+      while (!command.eof()) {
+        int x = 0, y = 0, width = 0, height = 0;
+        if (!(command >> x >> y >> width >> height)) {
+          break;
+        }
+        wl_region_add(region, x, y, width, height);
+      }
+      ext_background_effect_surface_v1_set_blur_region(state.blur, region);
+      wl_region_destroy(region);
     } else if (action == "color" || action == "child-color") {
       uint32_t color = 0;
       command >> std::hex >> color;
@@ -360,14 +347,11 @@ namespace {
     if (state.logConfigures) {
       std::println("configured-size={}x{}", configuredWidth, configuredHeight);
     }
-    const int pixelWidth = state.wallpaperOutput != nullptr ? state.wallpaperOutput->width : configuredWidth;
-    const int pixelHeight = state.wallpaperOutput != nullptr ? state.wallpaperOutput->height : configuredHeight;
-    if (state.viewport != nullptr) {
-      wp_viewport_set_destination(state.viewport, configuredWidth, configuredHeight);
-    }
-    if (state.buffer.resource == nullptr || state.buffer.width != pixelWidth || state.buffer.height != pixelHeight) {
+    if (state.buffer.resource == nullptr
+        || state.buffer.width != configuredWidth
+        || state.buffer.height != configuredHeight) {
       destroyBuffer(state.buffer);
-      state.buffer = createBuffer(state, pixelWidth, pixelHeight);
+      state.buffer = createBuffer(state, configuredWidth, configuredHeight);
     }
     if (state.buffer.resource == nullptr) {
       state.failed = true;
@@ -375,7 +359,7 @@ namespace {
       return;
     }
     wl_surface_attach(state.surface, state.buffer.resource, 0, 0);
-    wl_surface_damage_buffer(state.surface, 0, 0, pixelWidth, pixelHeight);
+    wl_surface_damage_buffer(state.surface, 0, 0, configuredWidth, configuredHeight);
     if (!state.ready && state.frame == nullptr) {
       state.frame = wl_surface_frame(state.surface);
       wl_callback_add_listener(state.frame, &kFrameListener, &state);
@@ -600,8 +584,10 @@ namespace {
     auto& state = *static_cast<State*>(data);
     if (std::strcmp(interface, wl_compositor_interface.name) == 0) {
       state.compositor = static_cast<wl_compositor*>(wl_registry_bind(registry, name, &wl_compositor_interface, 4));
-    } else if (std::strcmp(interface, wp_viewporter_interface.name) == 0) {
-      state.viewporter = static_cast<wp_viewporter*>(wl_registry_bind(registry, name, &wp_viewporter_interface, 1));
+    } else if (std::strcmp(interface, ext_background_effect_manager_v1_interface.name) == 0) {
+      state.blurManager = static_cast<ext_background_effect_manager_v1*>(
+          wl_registry_bind(registry, name, &ext_background_effect_manager_v1_interface, 1)
+      );
     } else if (std::strcmp(interface, wl_shm_interface.name) == 0) {
       state.shm = static_cast<wl_shm*>(wl_registry_bind(registry, name, &wl_shm_interface, 1));
     } else if (std::strcmp(interface, wl_subcompositor_interface.name) == 0) {
@@ -748,18 +734,6 @@ int main(int argc, char** argv) {
     }
   }
 
-  if (const char* image = std::getenv("WALLPAPER_PNG")) {
-    if (!background || state.viewporter == nullptr || (*selected)->width <= 0 || (*selected)->height <= 0) {
-      std::println(stderr, "layer-client: wallpaper requires background layer, viewporter and output mode");
-      return EXIT_FAILURE;
-    }
-    state.wallpaper = cairo_image_surface_create_from_png(image);
-    if (cairo_surface_status(state.wallpaper) != CAIRO_STATUS_SUCCESS) {
-      std::println(stderr, "layer-client: cannot load wallpaper {}", image);
-      return EXIT_FAILURE;
-    }
-    state.wallpaperOutput = selected->get();
-  }
   uint32_t layer = ZWLR_LAYER_SHELL_V1_LAYER_TOP;
   if (background) {
     layer = ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND;
@@ -769,9 +743,6 @@ int main(int argc, char** argv) {
     layer = ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY;
   }
   state.surface = wl_compositor_create_surface(state.compositor);
-  if (state.wallpaper != nullptr) {
-    state.viewport = wp_viewporter_get_viewport(state.viewporter, state.surface);
-  }
   state.layerSurface = zwlr_layer_shell_v1_get_layer_surface(
       state.layerShell, state.surface, (*selected)->resource, layer, "umbriel-output-restore-regression"
   );
@@ -855,6 +826,12 @@ int main(int argc, char** argv) {
     xdg_wm_base_destroy(state.wmBase);
   }
   zwlr_layer_surface_v1_destroy(state.layerSurface);
+  if (state.blur != nullptr) {
+    ext_background_effect_surface_v1_destroy(state.blur);
+  }
+  if (state.blurManager != nullptr) {
+    ext_background_effect_manager_v1_destroy(state.blurManager);
+  }
   wl_surface_destroy(state.surface);
   destroyBuffer(state.buffer);
   if (state.keyboard != nullptr) {
@@ -870,15 +847,6 @@ int main(int argc, char** argv) {
   wl_shm_destroy(state.shm);
   if (state.subcompositor != nullptr) {
     wl_subcompositor_destroy(state.subcompositor);
-  }
-  if (state.viewport != nullptr) {
-    wp_viewport_destroy(state.viewport);
-  }
-  if (state.viewporter != nullptr) {
-    wp_viewporter_destroy(state.viewporter);
-  }
-  if (state.wallpaper != nullptr) {
-    cairo_surface_destroy(state.wallpaper);
   }
   wl_compositor_destroy(state.compositor);
   wl_registry_destroy(registry);

@@ -275,8 +275,12 @@ namespace umbriel {
     const bool focusAppearance = before.animation.enabled != after.animation.enabled
         || before.animation.dimUnfocused != after.animation.dimUnfocused
         || before.animation.windowsOpacity != after.animation.windowsOpacity;
+    const auto hasBackdrop = [](const LayerRule& rule) { return rule.backdropEffect.has_value(); };
+    const bool layerBackdrop =
+        std::ranges::any_of(before.layerRules, hasBackdrop) || std::ranges::any_of(after.layerRules, hasBackdrop);
     const bool effectsChanged = before.effects != after.effects
         || before.overview.carousel.enabled != after.overview.carousel.enabled
+        || (layerBackdrop && before.layerRules != after.layerRules)
         || configuredEffectActionRoots(before) != configuredEffectActionRoots(after)
         || (outputNamesChanged && (selectsScreenEffect(before) || selectsScreenEffect(after)))
         || outputProjectionChanged(before, after, sameOutputScreenEffect)
@@ -302,7 +306,11 @@ namespace umbriel {
             || before.colors != after.colors
             || before.windowRules != after.windowRules
             || focusAppearance,
-        .layerEffects = sceneBlur || before.layerRules != after.layerRules,
+        .layerEffects = sceneBlur
+            || (layerBackdrop && (effectsChanged || before.colors != after.colors))
+            || before.appearance.shadow != after.appearance.shadow
+            || before.colors.shadow != after.colors.shadow
+            || before.layerRules != after.layerRules,
         .animation = before.animation != after.animation,
         .input = before.input != after.input || before.hotCorners != after.hotCorners,
         .overviewPresentation = before.overview != after.overview

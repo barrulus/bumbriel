@@ -23,7 +23,9 @@ unit_tests = [
   ['effects', ['unit/effects.cpp'], []],
   ['effect-selection', ['unit/effect_selection.cpp'], []],
   ['window-opacity-blur', ['unit/window_opacity_blur.cpp'], [umbriel_core_dep]],
+  ['glass-shape', ['unit/glass_shape.cpp'], [umbriel_core_dep]],
   ['blur-region', ['unit/blur_region.cpp'], [umbriel_core_dep]],
+  ['shell-outline', ['unit/shell_outline.cpp'], [umbriel_core_dep]],
   ['value-parse', ['unit/value_parse.cpp'], []],
   ['keybind-parse', ['unit/keybind_parse.cpp'], []],
   ['lid-state', ['unit/lid_state.cpp'], []],
@@ -261,14 +263,13 @@ layer_client = executable(
   'layer-client',
   [
     'harness/clients/layer_client.cpp',
-    viewporter_client_h,
-    viewporter_client_c,
+    ext_background_effect_client_h, ext_background_effect_client_c,
     layer_shell_client_h,
     layer_shell_client_c,
     xdg_shell_client_h,
     xdg_shell_client_c,
   ],
-  dependencies: [wayland_client_dep, cairo_dep],
+  dependencies: [wayland_client_dep],
 )
 
 # Harness helper that checks whether a Wayland global is visible to a newly
@@ -318,6 +319,17 @@ foreign_toplevel_client = executable(
   dependencies: [wayland_client_dep],
 )
 
+screenshot_client = executable(
+  'screenshot-client',
+  [
+    'harness/clients/screenshot_client.cpp',
+    screen_capture_client_h,
+    screen_capture_protocol_c,
+    ext_foreign_toplevel_list_protocol_c,
+  ],
+  dependencies: [wayland_client_dep],
+)
+
 toplevel_icon_client = executable(
   'toplevel-icon-client',
   [
@@ -357,7 +369,7 @@ unmap_client = executable(
     tearing_control_client_h,
     tearing_control_client_c,
   ],
-  dependencies: [wayland_client_dep, cairo_dep],
+  dependencies: [wayland_client_dep],
 )
 
 # Harness helper that creates a grabbed XDG popup and reports its dismissal.
@@ -665,6 +677,7 @@ harness_client_targets = [
   drag_client,
   layer_client,
   global_client,
+  screenshot_client,
   data_control_client,
   workspace_client,
   foreign_toplevel_client,

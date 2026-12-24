@@ -29,6 +29,9 @@ namespace umbriel {
   }
 
   void View::updateForeignIdentity() {
+    if (Overview* overview = m_server->overview()) {
+      overview->refreshSwitcherIcons();
+    }
     if (m_foreign != nullptr) {
       wlr_foreign_toplevel_handle_v1_set_title(m_foreign, title() != nullptr ? title() : "");
       wlr_foreign_toplevel_handle_v1_set_app_id(m_foreign, appId() != nullptr ? appId() : "");
@@ -270,17 +273,10 @@ namespace umbriel {
         excluded |= owner->m_ruleCaptureBlocked;
         if (owner->m_workspace != nullptr) {
           excluded |= owner->m_workspace->captureBlocked();
-        } else if (
-            const auto& home = owner->m_displacedHome; home && !home->layoutProtectionOnly && home->workspaceOrigin
-        ) {
-          // Anonymous workspaces are dismantled on output loss. Their windows keep the original workspace
-          // identity for restoration; use it for privacy too until a real workspace owns the window again.
-          const DisplacedWorkspace& origin = *home->workspaceOrigin;
-          const OutputIdentity identity = origin.identity();
-          excluded |= resolveWorkspaceCaptureBlocked(
-              config(), origin.workspaceNamed ? std::optional<std::string_view>{origin.workspaceName} : std::nullopt,
-              origin.workspaceIndex, &identity
-          );
+        }
+        // At the workspace limit, evacuated windows share a native workspace and retain their own origin.
+        if (const auto& home = owner->m_displacedHome; home && !home->layoutProtectionOnly && home->workspaceOrigin) {
+          excluded |= home->workspaceOrigin->captureBlocked(config());
         }
       }
       return excluded || owner != nullptr;

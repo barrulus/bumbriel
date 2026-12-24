@@ -1,7 +1,7 @@
-# Prototype API; including this file does not activate glass.
+# Include this preset, then select backdrop_effect = "glass" in a window rule.
 [effects.preset.glass]
 kind = "backdrop"
-passes = [{ shader = "shader.glsl" }]
+shader = "shader.glsl"
 
 [effects.preset.glass.backdrop_input]
 blur_radius = 5

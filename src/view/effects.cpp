@@ -36,9 +36,8 @@ namespace umbriel {
     if (backdrop == kEffectOff) {
       backdrop = {};
     }
-    if (m_backdrop != backdrop && !m_backdrop.empty()) {
-      detach();
-    }
+    // Keep owners until apply() has cleared the old slots, including when the
+    // last window and backdrop selections disappear in the same reload.
     m_backdrop = backdrop;
     m_border = m_borderSlot.effectiveName();
     m_window = m_windowSlot.effectiveName();
@@ -106,8 +105,8 @@ namespace umbriel {
       );
     }
     applyFrame(input);
-    if (!m_backdrop.empty()) {
-      fx_effect_shader* backdrop = registry.preset(m_backdrop, EffectKind::Backdrop);
+    fx_effect_shader* backdrop = m_backdrop.empty() ? nullptr : registry.preset(m_backdrop, EffectKind::Backdrop);
+    if (backdrop != nullptr || !m_owners.empty()) {
       for (wlr_scene_node* node : input.backdrops) {
         if (node == nullptr) {
           continue;
@@ -115,7 +114,7 @@ namespace umbriel {
         if (backdrop != nullptr && node->enabled) {
           fx_animation_parameters parameters{};
           parameters.scale = input.scale;
-          registry.fillTimeUniforms(parameters, input.seconds, *registry.presetConfig(m_backdrop), backdrop);
+          registry.fillBackdropUniforms(parameters, input.seconds, *registry.presetConfig(m_backdrop), backdrop);
           wlr_scene_node_set_animation(node, FX_SLOT_WINDOW, backdrop, &parameters);
           track(node);
           registry.updateInstance(
@@ -238,23 +237,7 @@ namespace umbriel {
       bindSlot(node, FX_SLOT_WINDOW, windowPreset, windowShader, input.seconds);
       bindSlot(node, FX_SLOT_OVERLAY, overlayPreset, overlayShader, borderSeconds);
     };
-    // The enabled glass/blur node owns the complete material rectangle. Its
-    // continuations run before the single final mask, including an attached SSD.
-    const bool shared = !input.backdrops.empty() && input.backdrops[0] != nullptr && input.backdrops[0]->enabled;
-    if (shared) {
-      clearWindowEffectSlots(input.surface);
-    } else {
-      bind(input.surface);
-    }
-    for (size_t i = 0; i < std::min(input.backdrops.size(), size_t{2}); ++i) {
-      auto* node = input.backdrops[i];
-      if (node == nullptr) {
-        continue;
-      }
-      const bool enabled = shared && node->enabled;
-      bindSlot(node, FX_SLOT_MATERIAL_WINDOW, windowPreset, enabled ? windowShader : nullptr, input.seconds);
-      bindSlot(node, FX_SLOT_MATERIAL_OVERLAY, overlayPreset, enabled ? overlayShader : nullptr, borderSeconds);
-    }
+    bind(input.surface);
     // The isolated toplevel capture shows window effects only when effects are included in captures.
     if (config().effects.inCapture) {
       if (input.captureSurface != nullptr) {
