@@ -25,6 +25,7 @@ namespace umbriel {
   void ViewEffects::resetSlots() {
     m_borderSlot = {};
     m_windowSlot = {};
+    m_backdropSlot = {};
     m_frame.clear();
     m_border.clear();
     m_window.clear();
@@ -32,13 +33,8 @@ namespace umbriel {
     m_overlay = false;
   }
 
-  void ViewEffects::syncNames(const Effects& effects, std::string_view backdrop) {
-    if (backdrop == kEffectOff) {
-      backdrop = {};
-    }
-    // Keep owners until apply() has cleared the old slots, including when the
-    // last window and backdrop selections disappear in the same reload.
-    m_backdrop = backdrop;
+  void ViewEffects::syncNames(const Effects& effects) {
+    m_backdrop = m_backdropSlot.effectiveName();
     m_border = m_borderSlot.effectiveName();
     m_window = m_windowSlot.effectiveName();
     const EffectPreset* border = m_border.empty() ? nullptr : findEffectPreset(effects, m_border);

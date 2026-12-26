@@ -997,6 +997,7 @@ namespace umbriel {
       entry["region"] = view.region() ? nlohmann::json(windowRegionName(*view.region())) : nlohmann::json(nullptr);
       entry["border_effect"] = effectSlotJson(view.effectSlot(EffectKind::Border), true);
       entry["window_effect"] = effectSlotJson(view.effectSlot(EffectKind::Window));
+      entry["backdrop_effect"] = effectSlotJson(view.effectSlot(EffectKind::Backdrop));
       entry["curvature"] = {
           {"enabled", view.curvatureEnabled()},
           {"horizontal", view.curvature().horizontal},
@@ -1126,6 +1127,7 @@ namespace umbriel {
           {"app_id", view->appId() != nullptr ? view->appId() : ""},
           {"slots",
            {{"border", effectSlotJson(view->effectSlot(EffectKind::Border), true)},
+            {"backdrop", effectSlotJson(view->effectSlot(EffectKind::Backdrop))},
             {"window", effectSlotJson(view->effectSlot(EffectKind::Window))}}},
       });
     }

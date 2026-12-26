@@ -745,8 +745,6 @@ namespace umbriel {
       m_titleBarColors = titleBarColors;
       syncTitleBarColors();
     }
-    // Tile spacing stays on the global border width, so a decoration change redraws this window without an arrange.
-    const bool ringChanged = m_decoration.applyRule(rule);
     const auto resolve = [&](EffectKind kind, const std::string& fallback, const std::optional<std::string>& selected) {
       EffectSlot& slot = m_effects.slot(kind);
       const std::string& selector = selected ? *selected : fallback;
@@ -783,7 +781,10 @@ namespace umbriel {
     m_effects.setFrame(rule.frameEffect.value_or(config().effects.frame));
     updateCurvature(rule);
     const bool hadBackdrop = !m_effects.backdropName().empty();
-    m_effects.syncNames(config().effects, rule.backdropEffect.value_or(""));
+    resolve(EffectKind::Backdrop, config().effects.backdrop, rule.backdropEffect);
+    m_effects.syncNames(config().effects);
+    // Tile spacing stays on the global border width, so a decoration change redraws this window without an arrange.
+    const bool ringChanged = m_decoration.applyRule(rule, m_effects.backdropName());
     const bool paddingChanged = m_decoration.setBorderPadding(m_effects.borderPadding());
     if (ringChanged || paddingChanged) {
       updateBorderGeometry();

@@ -145,6 +145,7 @@ namespace umbriel {
     std::string border; // "" = off
     std::string frame;  // persistent casing, independent of border focus
     std::string window;
+    std::string backdrop;
     std::string screen;
     // Replaces `screen` on an output while a client captures it whole. "" = none.
     std::string screenCast;

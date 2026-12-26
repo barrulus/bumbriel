@@ -3,9 +3,11 @@
 #include "config/effects.h"
 #include "scene/effect_selection.h"
 
+#include <algorithm>
 #include <array>
 #include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 extern "C" {
@@ -15,6 +17,10 @@ extern "C" {
 struct wlr_scene_node;
 
 namespace umbriel {
+
+  inline constexpr std::array kViewEffectKinds = {EffectKind::Border, EffectKind::Window, EffectKind::Backdrop};
+
+  constexpr bool isViewEffect(EffectKind kind) { return std::ranges::contains(kViewEffectKinds, kind); }
 
   struct BorderEffectGate {
     bool focused = false;
@@ -33,11 +39,21 @@ namespace umbriel {
   // window and its overview card track visibility and output separately.
   class ViewEffects {
   public:
-    void syncNames(const Effects& effects, std::string_view backdrop);
+    void syncNames(const Effects& effects);
     void resetSlots();
     void setFrame(std::string name) { m_frame = name == kEffectOff ? "" : std::move(name); }
-    EffectSlot& slot(EffectKind kind) { return kind == EffectKind::Border ? m_borderSlot : m_windowSlot; }
-    const EffectSlot& slot(EffectKind kind) const { return kind == EffectKind::Border ? m_borderSlot : m_windowSlot; }
+    auto& slot(this auto& self, EffectKind kind) {
+      switch (kind) {
+      case EffectKind::Border:
+        return self.m_borderSlot;
+      case EffectKind::Window:
+        return self.m_windowSlot;
+      case EffectKind::Backdrop:
+        return self.m_backdropSlot;
+      default:
+        std::unreachable();
+      }
+    }
     const std::string& frameName() const { return m_frame; }
     const std::string& borderName() const { return m_border; }
     const std::string& windowName() const { return m_window; }
@@ -82,6 +98,7 @@ namespace umbriel {
     applyWindowSlots(const ApplyInput& input, const EffectPreset* border, float borderSeconds, bool borderAdvancing);
     EffectSlot m_borderSlot;
     EffectSlot m_windowSlot;
+    EffectSlot m_backdropSlot;
     void applyFrame(const ApplyInput& input);
     std::string m_frame;
     std::string m_border;
