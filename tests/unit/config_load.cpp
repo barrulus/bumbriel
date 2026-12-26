@@ -152,6 +152,72 @@ UMBRIEL_TEST(defaultConfigLookupPrefersUserThenSystem) {
   CHECK(!store.fileMissing());
 }
 
+UMBRIEL_TEST(namedDesktopProfileFollowsSystemConfigAndRetainsOverridesOnReload) {
+  const TempConfigTree tree;
+  const ScopedEnvironment configHome("XDG_CONFIG_HOME", tree.path("user").string());
+  const ScopedEnvironment configDirs("XDG_CONFIG_DIRS", tree.path("system").string());
+  const ScopedEnvironment packaged("UMBRIEL_DEFAULT_CONFIG", UMBRIEL_EXAMPLE_CONFIG);
+  const auto profile = tree.path("desktop.toml");
+  tree.write(profile, "[include]\nfiles = [\"$UMBRIEL_DEFAULT_CONFIG\"]\n[layout]\ngap = 13\n");
+  tree.write("overrides.toml", "[layout]\ngap = 23\n");
+  ConfigStore& store = umbriel::configStore();
+  {
+    const ScopedEnvironment desktop("UMBRIEL_DESKTOP_ID", "sample");
+    const ScopedEnvironment config("UMBRIEL_DESKTOP_CONFIG", profile.string());
+    store.load(nullptr, tree.path("overrides.toml").c_str());
+    CHECK_EQ(store.rootPath(), profile);
+    CHECK(
+        std::ranges::find(store.watchPaths(), std::filesystem::path(UMBRIEL_EXAMPLE_CONFIG)) != store.watchPaths().end()
+    );
+    CHECK_EQ(store.baseConfig().layout.gap, 13);
+    CHECK_EQ(store.config().layout.gap, 23);
+  }
+
+  const auto system = tree.path("system/umbriel/config.toml");
+  const auto user = tree.path("user/umbriel/config.toml");
+  tree.write(system, "[layout]\ngap = 17\n");
+  CHECK(store.reload().success);
+  CHECK_EQ(store.rootPath(), system);
+  CHECK_EQ(store.baseConfig().layout.gap, 17);
+  tree.write(user, "[layout]\ngap = 19\n");
+  CHECK(store.reload().success);
+  CHECK_EQ(store.rootPath(), user);
+  CHECK_EQ(store.baseConfig().layout.gap, 19);
+  std::filesystem::remove(user);
+  tree.write(system, "[layout\n");
+  CHECK(!store.reload().success);
+  CHECK_EQ(store.baseConfig().layout.gap, 19);
+  std::filesystem::remove(system);
+  CHECK(store.reload().success);
+  CHECK_EQ(store.rootPath(), profile);
+  CHECK_EQ(store.baseConfig().layout.gap, 13);
+  CHECK_EQ(store.config().layout.gap, 23);
+}
+
+UMBRIEL_TEST(desktopProfileRequiresNamedImplicitLookupAndAbsolutePath) {
+  const TempConfigTree tree;
+  const ScopedEnvironment configHome("XDG_CONFIG_HOME", tree.path("user").string());
+  const ScopedEnvironment configDirs("XDG_CONFIG_DIRS", tree.path("system").string());
+  const auto profile = tree.path("desktop.toml");
+  tree.write(profile, "[layout]\ngap = 13\n");
+  tree.write("explicit.toml", "[layout]\ngap = 17\n");
+  const ScopedEnvironment config("UMBRIEL_DESKTOP_CONFIG", profile.string());
+  ConfigStore& store = umbriel::configStore();
+  {
+    const ScopedEnvironment unnamed("UMBRIEL_DESKTOP_ID", "");
+    store.load(nullptr);
+    CHECK(store.rootPath() != profile);
+  }
+  const ScopedEnvironment desktop("UMBRIEL_DESKTOP_ID", "sample");
+  store.load(tree.path("explicit.toml").c_str());
+  CHECK_EQ(store.config().layout.gap, 17);
+  const auto relativePath = std::filesystem::relative(profile);
+  const ScopedEnvironment relative("UMBRIEL_DESKTOP_CONFIG", relativePath.string());
+  store.load(nullptr);
+  CHECK(std::ranges::find(store.watchPaths(), relativePath) == store.watchPaths().end());
+  CHECK(store.rootPath() != profile);
+}
+
 UMBRIEL_TEST(implicitConfigReloadAdoptsAndReleasesHigherPriorityUserPath) {
   const TempConfigTree tree;
   const std::filesystem::path userHome = tree.path("user");
@@ -4157,6 +4223,9 @@ NOT_A_STRING = 1
 WAYLAND_DISPLAY = "wrong"
 LIBEI_SOCKET = "/nonexistent/umbriel-test-eis"
 UMBRIEL_DINIT_READY_FD = "4"
+UMBRIEL_DESKTOP_ID = "wrong"
+UMBRIEL_DESKTOP_CONFIG = "/wrong"
+UMBRIEL_DEFAULT_CONFIG = "/wrong"
 WLR_DRM_DEVICES = "/dev/dri/card0"
 WLR_RENDER_DRM_DEVICE = "/dev/dri/renderD128"
 )");
@@ -4633,12 +4702,21 @@ UMBRIEL_TEST(backdropRulesLoadDisableAndRejectOtherKinds) {
   tree.write(
       "config.toml",
       presets
-          + "[effects.pool.glasses]\nkind = 'backdrop'\nchoose = ['glass']\n"
+          + "[effects]\nbackdrop = 'glasses'\n"
+            "[effects.pool.glasses]\nkind = 'backdrop'\nchoose = ['glass', 'lines']\n"
             "[[window_rule]]\nbackdrop_effect = 'glasses'\n"
+            "[keybinds]\n'Alt+W' = 'effect-backdrop-cycle glasses'\n"
+            "'Alt+E' = 'effect-window-cycle glasses'\n"
   );
   CHECK(store.reload().success);
-  CHECK(umbriel::findEffectPool(store.config().effects, "glasses") == nullptr);
-  CHECK(!store.config().windowRules.at(0).backdropEffect);
+  const auto& cfg = store.config();
+  const auto* pool = umbriel::findEffectPool(cfg.effects, "glasses");
+  CHECK(pool != nullptr && pool->kind == umbriel::EffectKind::Backdrop);
+  CHECK(pool != nullptr && pool->members == std::vector<std::string>{"glass"});
+  CHECK(cfg.effects.backdrop == "glasses");
+  CHECK(cfg.windowRules.at(0).backdropEffect == "glasses");
+  CHECK(cfg.keybinds.size() == 1 && cfg.keybinds.front().action == umbriel::KeybindAction::EffectBackdropCycle);
+  CHECK(containsDiagnostic(store, "not a window pool"));
   tree.write("config.toml", presets + "[[window_rule]]\n");
   CHECK(store.reload().success);
   CHECK(!store.config().windowRules.at(0).backdropEffect);
@@ -6817,6 +6895,11 @@ match.namespace = "panel"
 backdrop_effect = "off"
 [[layer_rule]]
 backdrop_effect = "missing"
+[effects.pool.lenses]
+kind = "backdrop"
+choose = ["lens"]
+[[layer_rule]]
+backdrop_effect = "lenses"
 )";
   tree.write("config.toml", base);
   ConfigStore& store = umbriel::configStore();
@@ -6828,6 +6911,8 @@ backdrop_effect = "missing"
   const auto& cfg = store.config();
   CHECK(containsDiagnostic(store, "missing"));
   CHECK(!cfg.layerRules.at(2).backdropEffect);
+  CHECK(!cfg.layerRules.at(3).backdropEffect);
+  CHECK(containsDiagnostic(store, "a preset is required"));
   const auto bar = umbriel::resolveLayerRules(cfg, "bar", umbriel::LayerShellLayer::Top, 0);
   CHECK(bar.backdropEffect == "lens" && bar.cornerRadius == 8);
   CHECK(umbriel::resolveLayerRules(cfg, "panel", umbriel::LayerShellLayer::Top, 0).backdropEffect == "off");

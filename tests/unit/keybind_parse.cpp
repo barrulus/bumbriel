@@ -1145,8 +1145,12 @@ UMBRIEL_TEST(defaultKeybindsAreUsable) {
   const auto binds = umbriel::defaultKeybinds();
   CHECK(!binds.empty());
 
-  // A bare keystroke always reaches the client.
-  CHECK(std::ranges::all_of(binds, [](const Keybind& bind) { return bind.useMod || bind.modifiers != 0; }));
+  // A bare keystroke always reaches the client, except the dedicated screenshot key.
+  CHECK(std::ranges::all_of(binds, [](const Keybind& bind) {
+    return bind.useMod
+        || bind.modifiers != 0
+        || (bind.keysym == XKB_KEY_Print && bind.action == KeybindAction::ScreenshotRegion);
+  }));
 
   // No default may carry an unset action.
   CHECK(std::ranges::none_of(binds, [](const Keybind& bind) { return bind.action == KeybindAction::None; }));
@@ -1158,6 +1162,14 @@ UMBRIEL_TEST(defaultKeybindsAreUsable) {
   CHECK_EQ(close->keysym, xkb_keysym_to_lower(XKB_KEY_q));
   // Holding close would also close each window that focus moves to.
   CHECK(!close->repeat);
+
+  const auto lock =
+      std::ranges::find_if(binds, [](const Keybind& bind) { return bind.action == KeybindAction::SessionLock; });
+  CHECK(lock != binds.end());
+  CHECK(lock->useMod);
+  CHECK_EQ(lock->modifiers, uint32_t{WLR_MODIFIER_CTRL});
+  CHECK_EQ(lock->keysym, uint32_t{XKB_KEY_l});
+  CHECK(!lock->repeat);
 
   // Overview toggle must not key-repeat: holding it would thrash open/close.
   const auto overview =
@@ -1358,7 +1370,7 @@ UMBRIEL_TEST(everyAdvertisedActionParsesWithItsDeclaredArgument) {
 
 UMBRIEL_TEST(effectActionsParseTypedTargets) {
   Keybind bind;
-  for (const std::string kind : {"window", "border"}) {
+  for (const std::string kind : {"window", "backdrop", "border"}) {
     CHECK(parseAction("effect-" + kind + "-set scanlines --window window-1", bind));
     const auto* selected = umbriel::payloadIf<umbriel::EffectWindowArg>(bind);
     CHECK(selected != nullptr);
@@ -1402,7 +1414,7 @@ UMBRIEL_TEST(effectActionsParseTypedTargets) {
 
 UMBRIEL_TEST(effectActionsRejectMalformedNamesAndTargets) {
   Keybind bind;
-  for (const std::string kind : {"window", "border", "screen", "cursor"}) {
+  for (const std::string kind : {"window", "backdrop", "border", "screen", "cursor"}) {
     const std::string flag = kind == "screen" ? "output" : "window";
     for (const std::string& arg :
          std::vector<std::string>{"", " ''", " --" + flag + " target", " name --" + flag, " a b"}) {
@@ -1428,8 +1440,9 @@ UMBRIEL_TEST(effectActionsRejectMalformedNamesAndTargets) {
 UMBRIEL_TEST(effectActionReferencesDescribeOnlyNamedRoots) {
   Keybind bind;
   for (const auto& [name, kind] : std::array{
-           std::pair{"window", umbriel::EffectKind::Window}, std::pair{"border", umbriel::EffectKind::Border},
-           std::pair{"screen", umbriel::EffectKind::Screen}, std::pair{"cursor", umbriel::EffectKind::Cursor}
+           std::pair{"backdrop", umbriel::EffectKind::Backdrop}, std::pair{"window", umbriel::EffectKind::Window},
+           std::pair{"border", umbriel::EffectKind::Border}, std::pair{"screen", umbriel::EffectKind::Screen},
+           std::pair{"cursor", umbriel::EffectKind::Cursor}
        }) {
     for (const std::string op : {"set", "cycle"}) {
       CHECK(parseAction("effect-" + std::string(name) + "-" + op + " selected", bind));

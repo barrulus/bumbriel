@@ -28,7 +28,7 @@ Arguments follow the action name as separate words. On the command line each wor
 | `<anchor> <x> <y> [--window <window-id>]`                          | `window-move-to` only: an anchor from [Float, size, and position](window-rules-placement.md#float-size-and-position) and signed offsets in logical pixels. Right and bottom anchors measure inward from those edges; the result is kept inside the usable area       |
 | `<delta-x> <delta-y> [--window <window-id>]`                       | `window-move-by` only: signed offsets in logical pixels from the current position, kept inside the usable area                                                                                                                                                       |
 
-Effect `set` and `cycle` take the preset or pool name as a word and the target as `--window <window-id>` (window and border effects) or `--output <output>` (screen effects). For example, `effect-screen-set cinema --output vendor/panel` selects `cinema` on output `vendor/panel`, and `effect-window-cycle --window <window-id>` cycles that window's current pool. Omit the target for the focused window or preferred output. Cursor actions take no target. `off` is accepted only by `set`.
+Effect `set` and `cycle` take the preset or pool name as a word and the target as `--window <window-id>` (window, backdrop, and border effects) or `--output <output>` (screen effects). For example, `effect-screen-set cinema --output vendor/panel` selects `cinema` on output `vendor/panel`, and `effect-window-cycle --window <window-id>` cycles that window's current pool. Omit the target for the focused window or preferred output. Cursor actions take no target. `off` is accepted only by `set`.
 
 Named `set` and successful `cycle` create a runtime override and clear suppression. `set off` and `toggle` suppress without forgetting the selected member; `reset` clears the override, suppression, and history, then resolves configuration. An unnamed cycle needs an underlying pool; an empty pool cannot cycle. See [Effects](effects.md) for selection and owner lifetimes.
 
@@ -73,27 +73,26 @@ By default, `screenshot-region` freezes the desktop and waits for confirmation a
 
 Set [`confirm_region`](configuration.md#screenshot) to `false` to capture on mouse release. Set [`freeze_screen`](configuration.md#screenshot) to `false` to keep the desktop live.
 
-You can select a region while a game locks or confines the pointer, or in the workspace overview, window spread or window switcher. Finish any mouse drag first. Starting a selection cancels a touchpad swipe. With `freeze_screen` enabled, the captured image shows the moment you started the selection.
+You can request a region, display or color picker while holding a mouse button or dragging. Finish the click or drag normally, then make your selection. With `freeze_screen` enabled, the image shows the moment you pressed the shortcut. Escape cancels the request even before you release the button.
 
-You can use bindings for all four screenshot actions while holding the [window switcher](workspaces-overview.md#window-switcher) open. For example, after pressing Alt+Tab, keep holding Alt and press Print to run your Print screenshot action. An explicit Alt+Print binding takes priority, even if it runs on release. While the switcher is open, `screenshot-window` captures the window that had focus before you opened it.
+You can also select a region over the cheatsheet, quit dialog, workspace overview, window spread or window switcher, or while a game locks or confines the pointer. Starting a selection cancels a touchpad swipe. Permission prompts, active input capture and active touchscreen contacts block selection.
+
+You can use bindings for all four screenshot actions while holding the [window switcher](workspaces-overview.md#window-switcher) open. For example, after pressing Alt+Tab, keep holding Alt and press Print to run your Print screenshot action. An explicit Alt+Print binding takes priority, even if it runs on release. During a window move or resize, Print also works while you hold Mod unless you bind Mod+Print. While the switcher is open, `screenshot-window` captures the window that had focus before you opened it.
 
 Drag across one or more outputs. By default, drag inside the box to move it, drag an edge or corner to resize it, or drag outside to start over. The arrow keys move the box by one logical pixel, or ten with Shift. Ctrl+A selects the desktop. Press Escape to cancel. Right-click also cancels unless a [move and resize modifier](configuration.md#screenshot) is configured. The selected area uses the highest scale among the outputs it touches.
 
-Umbriel’s own actions and `umbriel msg` omit the pointer. To use a shell’s editor or save preferences, bind its screenshot command with `spawn`. Only the requesting client receives the image and the separate pointer, when visible.
+Umbriel’s own actions and `umbriel msg` omit the pointer. A shell can take over these actions while it is running. The selection and delivery then follow the shell’s settings, and only the shell receives the image and the separate pointer, when visible. Actions with `--pipe` are never handed over.
 
 With `umbriel_screen_capture_manager_v1`, a shell can also ask Umbriel to restore a selection, pick a display, sample a color or freeze all outputs at their native resolutions for annotation. Click the display or color to choose it. The magnifier shows the sampled color in hex and RGB. Scroll to zoom and use the arrow keys to move one physical pixel, or ten with Shift. Press Escape to cancel.
 
 When a shell asks for region confirmation, press Ctrl+C to request a copy or Ctrl+S to request a file. Enter keeps the shell’s delivery settings. Space does the same unless it is the region modifier. With interface version 2 a shell can specify its own region modifier, border, dimming, hint and dimensions for each selection.
 
-Replace `DP-1` with a name from `umbriel outputs`.
+The [default keybinds](keybinds.md#default-keybinds) use Print for a region, Shift+Print for all displays and Ctrl+Print for the focused window. To capture one display, bind `screenshot-output`. Add a name from `umbriel outputs` to always capture the same one.
 
 ```toml
 [keybinds]
-"Print" = "screenshot-output"
-"Mod+Print" = "screenshot-region"
-"Shift+Print" = "screenshot-all"
-"Ctrl+Print" = "screenshot-window"
-"Alt+Print" = "screenshot-output DP-1"
+"Ctrl+Shift+Print" = "screenshot-output"
+"Ctrl+Alt+Print" = "screenshot-output DP-1"
 ```
 
 To handle a screenshot yourself, append `--pipe '<command>'` to any screenshot action. Supply a shell command that accepts PNG data on standard input. Only the command receives that capture.
@@ -314,44 +313,49 @@ Dragging windows between previews and creating workspaces by dropping into a gap
 
 ## System
 
-| Action                                                | Effect                                                 |
-| ----------------------------------------------------- | ------------------------------------------------------ |
-| `cheatsheet-close`                                    | Hide the keybind cheatsheet                            |
-| `cheatsheet-open`                                     | Show the keybind cheatsheet                            |
-| `cheatsheet-toggle`                                   | Show or hide the keybind cheatsheet                    |
-| `config-reload`                                       | Reload the configuration file                          |
-| `cursor-hide`                                         | Hide the cursor until pointer activity                 |
-| `cursor-show`                                         | Show the cursor and restart its inactivity timeout     |
-| `dpms-off [<output>]`                                 | Power off one output, or every output when bare        |
-| `dpms-on [<output>]`                                  | Power on one output, or every output when bare         |
-| `effect-border-cycle [<pool>] [--window <window-id>]` | Cycle the current or named border pool                 |
-| `effect-border-reset [<window-id>]`                   | Clear runtime state and resolve configuration          |
-| `effect-border-set <name> [--window <window-id>]`     | Select a border preset/pool, or suppress with off      |
-| `effect-border-toggle [<window-id>]`                  | Toggle border-slot suppression                         |
-| `effect-cursor-cycle [<pool>]`                        | Cycle the current or named cursor pool                 |
-| `effect-cursor-reset`                                 | Clear runtime state and resolve configuration          |
-| `effect-cursor-set <name>`                            | Select a cursor preset/pool, or suppress with off      |
-| `effect-cursor-toggle`                                | Toggle cursor-slot suppression                         |
-| `effect-screen-cycle [<pool>] [--output <output>]`    | Cycle the current or named screen pool                 |
-| `effect-screen-reset [<output>]`                      | Clear runtime state and resolve configuration          |
-| `effect-screen-set <name> [--output <output>]`        | Select a screen preset/pool, or suppress with off      |
-| `effect-screen-toggle [<output>]`                     | Toggle screen-slot suppression                         |
-| `effect-window-cycle [<pool>] [--window <window-id>]` | Cycle the current or named window pool                 |
-| `effect-window-reset [<window-id>]`                   | Clear runtime state and resolve configuration          |
-| `effect-window-set <name> [--window <window-id>]`     | Select a window preset/pool, or suppress with off      |
-| `effect-window-toggle [<window-id>]`                  | Toggle window-slot suppression                         |
-| `keyboard-layout-next`                                | Switch one keyboard to its next configured layout      |
-| `keyboard-layout-set <index>`                         | Select a keyboard layout by its position               |
-| `output-disable <output>`                             | Remove an output from the desktop                      |
-| `output-enable <output>`                              | Add an output to the desktop                           |
-| `output-sdr-white <nits> [--output <output>]`         | Set an output's live SDR reference white in cd/m2      |
-| `output-toggle <output>`                              | Add or remove an output from the desktop               |
-| `session-quit [skip-confirmation]`                    | Quit the session, confirming first unless told to skip |
-| `shortcuts-inhibit-toggle`                            | Toggle shortcuts inhibition for the focused surface    |
-| `submap <name>`                                       | Enter a submap layer, or leave one with 'reset'        |
-| `zoom-in`                                             | Magnify the output under the pointer one step          |
-| `zoom-out`                                            | Zoom the output under the pointer out one step         |
-| `zoom-reset`                                          | Unzoom the output under the pointer                    |
+| Action                                                  | Effect                                                 |
+| ------------------------------------------------------- | ------------------------------------------------------ |
+| `cheatsheet-close`                                      | Hide the keybind cheatsheet                            |
+| `cheatsheet-open`                                       | Show the keybind cheatsheet                            |
+| `cheatsheet-toggle`                                     | Show or hide the keybind cheatsheet                    |
+| `config-reload`                                         | Reload the configuration file                          |
+| `cursor-hide`                                           | Hide the cursor until pointer activity                 |
+| `cursor-show`                                           | Show the cursor and restart its inactivity timeout     |
+| `dpms-off [<output>]`                                   | Power off one output, or every output when bare        |
+| `dpms-on [<output>]`                                    | Power on one output, or every output when bare         |
+| `effect-backdrop-cycle [<pool>] [--window <window-id>]` | Cycle the current or named backdrop pool               |
+| `effect-backdrop-reset [<window-id>]`                   | Clear runtime state and resolve configuration          |
+| `effect-backdrop-set <name> [--window <window-id>]`     | Select a backdrop preset/pool, or suppress with off    |
+| `effect-backdrop-toggle [<window-id>]`                  | Toggle backdrop-slot suppression                       |
+| `effect-border-cycle [<pool>] [--window <window-id>]`   | Cycle the current or named border pool                 |
+| `effect-border-reset [<window-id>]`                     | Clear runtime state and resolve configuration          |
+| `effect-border-set <name> [--window <window-id>]`       | Select a border preset/pool, or suppress with off      |
+| `effect-border-toggle [<window-id>]`                    | Toggle border-slot suppression                         |
+| `effect-cursor-cycle [<pool>]`                          | Cycle the current or named cursor pool                 |
+| `effect-cursor-reset`                                   | Clear runtime state and resolve configuration          |
+| `effect-cursor-set <name>`                              | Select a cursor preset/pool, or suppress with off      |
+| `effect-cursor-toggle`                                  | Toggle cursor-slot suppression                         |
+| `effect-screen-cycle [<pool>] [--output <output>]`      | Cycle the current or named screen pool                 |
+| `effect-screen-reset [<output>]`                        | Clear runtime state and resolve configuration          |
+| `effect-screen-set <name> [--output <output>]`          | Select a screen preset/pool, or suppress with off      |
+| `effect-screen-toggle [<output>]`                       | Toggle screen-slot suppression                         |
+| `effect-window-cycle [<pool>] [--window <window-id>]`   | Cycle the current or named window pool                 |
+| `effect-window-reset [<window-id>]`                     | Clear runtime state and resolve configuration          |
+| `effect-window-set <name> [--window <window-id>]`       | Select a window preset/pool, or suppress with off      |
+| `effect-window-toggle [<window-id>]`                    | Toggle window-slot suppression                         |
+| `keyboard-layout-next`                                  | Switch one keyboard to its next configured layout      |
+| `keyboard-layout-set <index>`                           | Select a keyboard layout by its position               |
+| `output-disable <output>`                               | Remove an output from the desktop                      |
+| `output-enable <output>`                                | Add an output to the desktop                           |
+| `output-sdr-white <nits> [--output <output>]`           | Set an output's live SDR reference white in cd/m2      |
+| `output-toggle <output>`                                | Add or remove an output from the desktop               |
+| `session-lock`                                          | Lock the session with pollen-greeter                   |
+| `session-quit [skip-confirmation]`                      | Quit the session, confirming first unless told to skip |
+| `shortcuts-inhibit-toggle`                              | Toggle shortcuts inhibition for the focused surface    |
+| `submap <name>`                                         | Enter a submap layer, or leave one with 'reset'        |
+| `zoom-in`                                               | Magnify the output under the pointer one step          |
+| `zoom-out`                                              | Zoom the output under the pointer out one step         |
+| `zoom-reset`                                            | Unzoom the output under the pointer                    |
 
 ## Layout differences
 
@@ -383,5 +387,6 @@ See [Layout](layout.md) for geometry, directions, and resizing behavior.
 - `spawn` supplies an activation token and records the pointer-preferred output and its active workspace. The launched application's first window opens there even if you switch workspaces while it starts. Opening on a workspace you left is silent, and explicit `default_output`, `default_workspace`, and `default_scratchpad` window rules take precedence. `focus_on_activate` controls whether an activation request focuses the window, not the recorded launch destination. Autostart commands do not receive a token or recorded placement. A `spawn` reply says nothing about the launched program, so a program that starts nothing still answers `{"ok": null}`; Umbriel records the launch in its own log, naming the command and the process it created, and [A launched program does not appear](troubleshooting.md#a-launched-program-does-not-appear) describes the queries that find a launch and whatever the program wrote.
 - `spawn-floating` records the same launch and opens that first window floating, as a `default_floating = true` window rule would; a window rule that sets `default_floating` takes precedence.
 - `zoom-in` and `zoom-out` scale an output by 1.25 per step, up to 16 times, and animate between steps. The view is magnified about the pointer and follows it, so the content under the pointer stays under it and clicks land where the cursor shows. The cursor is magnified too. A zoomed output stays zoomed while the pointer is on another output, behind the session lock, and while the pointer is hidden. Screencasts and screenshots show the zoom only with [`effects.in_capture`](effects.md#settings). Bind them to wheel steps for scroll zoom, for example `"Mod+Ctrl+WheelUp" = "zoom-in"` as the example configuration does.
+- `session-lock` requests a [session lock](security.md#session-locking). Success means the request was accepted. For confirmation before another action, use [`umbriel lock --json` and the `session_lock` event](ipc.md#session-lock).
 - Bare `session-quit` asks for confirmation. Use `session-quit skip-confirmation` only when an immediate exit is intended.
 - `workspace-arrange` applies geometry calculated by a temporary layout to eligible windows in a stacking workspace. It does not change the workspace's layout mode. The focused window is inserted first, so it becomes the master in a master arrangement. Minimized, pinned, attached, and fullscreen windows are excluded.

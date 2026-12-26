@@ -220,10 +220,10 @@ namespace umbriel {
         const auto kind = kindNode != nullptr && kindNode->is_string()
             ? parseEffectKind(kindNode->value<std::string>().value_or(""))
             : std::nullopt;
-        if (!kind || *kind == EffectKind::Animation || *kind == EffectKind::Frame || *kind == EffectKind::Backdrop) {
+        if (!kind || *kind == EffectKind::Animation || *kind == EffectKind::Frame) {
           warnAt(
               kindNode != nullptr ? kindNode->source() : declaration.source,
-              "ignoring {} (kind must be border|window|screen|cursor)", path
+              "ignoring {} (kind must be border|window|backdrop|screen|cursor)", path
           );
           keys.freeform();
           continue;
@@ -294,6 +294,7 @@ namespace umbriel {
           registry::boolean("border_unfocused", &Effects::borderUnfocused),
           effectField("frame", &Effects::frame, EffectKind::Frame),
           effectField("border", &Effects::border, EffectKind::Border),
+          effectField("backdrop", &Effects::backdrop, EffectKind::Backdrop),
           effectField("window", &Effects::window, EffectKind::Window),
           effectField("screen", &Effects::screen, EffectKind::Screen),
           effectField("screen_cast", &Effects::screenCast, EffectKind::Screen),
@@ -340,7 +341,7 @@ namespace umbriel {
           ),
           registry::map<Effects>("pool", KeyDescription("table"), readEffectPools, [] {
             registry::Descriptions keys;
-            auto kind = KeyDescription("enum").withValues({"border", "window", "screen", "cursor"});
+            auto kind = KeyDescription("enum").withValues({"border", "window", "backdrop", "screen", "cursor"});
             kind.path = "kind";
             keys.push_back(std::move(kind));
             auto choose = KeyDescription("string_array").withFormat("effect");

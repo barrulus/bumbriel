@@ -563,6 +563,19 @@ color_management_server_c = custom_target(
   command: [wayland_scanner, 'private-code', '@INPUT@', '@OUTPUT@'],
 )
 ext_background_effect_xml = wayland_protocols_dep.get_variable(pkgconfig: 'pkgdatadir') / 'staging/ext-background-effect/ext-background-effect-v1.xml'
+overview_search_xml = files('protocols/umbriel-overview-search-v1.xml')
+overview_search_server_h = custom_target(
+  'umbriel-overview-search-v1-server-protocol.h',
+  input: overview_search_xml,
+  output: 'umbriel-overview-search-v1-server-protocol.h',
+  command: [wayland_scanner, 'server-header', '@INPUT@', '@OUTPUT@'],
+)
+overview_search_server_c = custom_target(
+  'umbriel-overview-search-v1-server-protocol.c',
+  input: overview_search_xml,
+  output: 'umbriel-overview-search-v1-server-protocol.c',
+  command: [wayland_scanner, 'private-code', '@INPUT@', '@OUTPUT@'],
+)
 shell_material_xml = files('protocols/umbriel-shell-material-v1.xml')
 shell_material_server_h = custom_target(
   'umbriel-shell-material-v1-server-protocol.h',
@@ -1065,9 +1078,11 @@ core_sources = files(
   'src/scene/ssd_frame.cpp',
   'src/scene/tab_bar_style.cpp',
   'src/scene/tab_label_cache.cpp',
+  'src/lock/greeter_process.cpp',
   'src/lock/locked_hint.cpp',
   'src/lock/session_lock.cpp',
   'src/overview/overview.cpp',
+  'src/overview/search.cpp',
   'src/overview/app_icons.cpp',
   'src/overview/switcher.cpp',
   'src/overview/mirrors.cpp',
@@ -1151,6 +1166,8 @@ umbriel_core = static_library(
     color_management_server_c,
     ext_background_effect_server_h,
     ext_background_effect_server_c,
+    overview_search_server_h,
+    overview_search_server_c,
     shell_material_server_h,
     shell_material_server_c,
     xdg_output_server_h,
@@ -1196,6 +1213,7 @@ install_data(
 
 umbriel_session_config = configuration_data()
 umbriel_session_config.set('UMBRIEL_INIT', init_system)
+umbriel_session_config.set('UMBRIEL_DEFAULT_CONFIG', umbriel_data_dir / 'umbriel/config.toml')
 umbriel_session_config.set(
   'UMBRIEL_EXECUTABLE',
   get_option('prefix') / get_option('bindir') / 'umbriel',
@@ -1208,11 +1226,17 @@ start_umbriel = configure_file(
   install_dir: get_option('bindir'),
   install_mode: 'rwxr-xr-x',
 )
+install_symlink(
+  'start-umbriel-desktop',
+  pointing_to: 'start-umbriel',
+  install_dir: get_option('bindir'),
+)
 if build_tests
   test_launchers = {}
   foreach init_mode : ['all', 'systemd', 'dinit', 'none']
     test_session_config = configuration_data()
     test_session_config.set('UMBRIEL_EXECUTABLE', '/bin/sh')
+    test_session_config.set('UMBRIEL_DEFAULT_CONFIG', '/test data/umbriel/config.toml')
     test_session_config.set('UMBRIEL_INIT', init_mode)
     test_launchers += {
       init_mode: configure_file(
