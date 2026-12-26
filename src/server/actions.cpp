@@ -589,6 +589,10 @@ namespace umbriel {
       return true;
     }
 
+    bool actionSessionLock(Server& server, const Keybind& /*bind*/, std::string* error) {
+      return server.requestSessionLock(error);
+    }
+
     bool actionSessionQuit(Server& server, const Keybind& bind, std::string* /*error*/) {
       const auto* arg = payloadIf<QuitArg>(bind);
       const bool skip = arg != nullptr && arg->skipConfirmation;
@@ -2540,6 +2544,7 @@ namespace umbriel {
         &actionWindowMinimize,
         &actionWindowRestoreMinimized,
         &actionWorkspaceToggleShowDesktop,
+        &actionSessionLock,
         &actionSessionQuit,
         &actionFocusAdjacent<-1>,
         &actionFocusAdjacent<1>,

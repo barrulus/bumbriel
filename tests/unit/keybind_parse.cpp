@@ -1145,8 +1145,12 @@ UMBRIEL_TEST(defaultKeybindsAreUsable) {
   const auto binds = umbriel::defaultKeybinds();
   CHECK(!binds.empty());
 
-  // A bare keystroke always reaches the client.
-  CHECK(std::ranges::all_of(binds, [](const Keybind& bind) { return bind.useMod || bind.modifiers != 0; }));
+  // A bare keystroke always reaches the client, except the dedicated screenshot key.
+  CHECK(std::ranges::all_of(binds, [](const Keybind& bind) {
+    return bind.useMod
+        || bind.modifiers != 0
+        || (bind.keysym == XKB_KEY_Print && bind.action == KeybindAction::ScreenshotRegion);
+  }));
 
   // No default may carry an unset action.
   CHECK(std::ranges::none_of(binds, [](const Keybind& bind) { return bind.action == KeybindAction::None; }));
@@ -1158,6 +1162,14 @@ UMBRIEL_TEST(defaultKeybindsAreUsable) {
   CHECK_EQ(close->keysym, xkb_keysym_to_lower(XKB_KEY_q));
   // Holding close would also close each window that focus moves to.
   CHECK(!close->repeat);
+
+  const auto lock =
+      std::ranges::find_if(binds, [](const Keybind& bind) { return bind.action == KeybindAction::SessionLock; });
+  CHECK(lock != binds.end());
+  CHECK(lock->useMod);
+  CHECK_EQ(lock->modifiers, uint32_t{WLR_MODIFIER_CTRL});
+  CHECK_EQ(lock->keysym, uint32_t{XKB_KEY_l});
+  CHECK(!lock->repeat);
 
   // Overview toggle must not key-repeat: holding it would thrash open/close.
   const auto overview =

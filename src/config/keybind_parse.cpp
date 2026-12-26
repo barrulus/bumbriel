@@ -511,6 +511,7 @@ namespace umbriel {
          ActionArgKind::Screenshot},
         {"screenshot-window", "[--pipe <command>]", "Capture the focused window", KeybindAction::ScreenshotWindow,
          ActionArgKind::Screenshot},
+        {"session-lock", "", "Lock the session with pollen-greeter", KeybindAction::SessionLock},
         {"session-quit", "[skip-confirmation]", "Quit the session, confirming first unless told to skip",
          KeybindAction::SessionQuit, ActionArgKind::SkipConfirmation},
         {"shortcuts-inhibit-toggle", "", "Toggle shortcuts inhibition for the focused surface",
@@ -1315,6 +1316,7 @@ namespace umbriel {
       return keybinds.emplace_back(std::move(bind));
     };
 
+    add(KeybindAction::SessionLock, XKB_KEY_l, WLR_MODIFIER_CTRL).repeat = false;
     add(KeybindAction::SessionQuit, XKB_KEY_Escape);
     // Holding close would also close each window that focus moves to.
     add(KeybindAction::WindowClose, XKB_KEY_q).repeat = false;
@@ -1350,6 +1352,15 @@ namespace umbriel {
     add(KeybindAction::ToggleFloating, XKB_KEY_t);
     add(KeybindAction::TogglePinned, XKB_KEY_p);
     add(KeybindAction::ColumnToggleTabbed, XKB_KEY_w);
+    const auto screenshot = [&add](KeybindAction action, uint32_t modifiers = 0) {
+      auto& bind = add(action, XKB_KEY_Print, modifiers);
+      bind.useMod = false;
+      bind.repeat = false;
+      bind.payload = ScreenshotArg{};
+    };
+    screenshot(KeybindAction::ScreenshotRegion);
+    screenshot(KeybindAction::ScreenshotAll, WLR_MODIFIER_SHIFT);
+    screenshot(KeybindAction::ScreenshotWindow, WLR_MODIFIER_CTRL);
     // Holding the overview key would thrash open/close.
     add(KeybindAction::OverviewToggle, XKB_KEY_o).repeat = false;
     for (const bool reverse : {false, true}) {
