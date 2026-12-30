@@ -1,9 +1,11 @@
-#include "config/keybind_parse.h"
-
 #include "check.h"
+#include "config/action_parse.h"
+#include "config/chord.h"
+#include "config/default_keybinds.h"
+#include "config/effect_actions.h"
 
 // clang-format off
-// See the note in keybind_parse.cpp: <cmath> must precede the wayland chain.
+// See the note in chord.cpp: <cmath> must precede the wayland chain.
 #include <cmath>
 #include <linux/input-event-codes.h>
 #include <xkbcommon/xkbcommon.h>
@@ -814,6 +816,42 @@ UMBRIEL_TEST(screenshotPipeTakesOneCommandAndOnlyOutputTakesATarget) {
   CHECK(!parseAction("screenshot-window --pipe cat --pipe cat", bind));
 }
 
+UMBRIEL_TEST(screenshotOptionsKeepOnlyWhatWasGiven) {
+  using umbriel::ScreenshotOption;
+  Keybind bind;
+  CHECK(parseAction("screenshot-region --annotate --no-copy-to-clipboard --directory '~/My shots' --quality 80", bind));
+  const auto* arg = umbriel::payloadIf<umbriel::ScreenshotArg>(bind);
+  CHECK(arg != nullptr);
+  CHECK(arg->enabled(ScreenshotOption::Annotate, false));
+  CHECK(!arg->enabled(ScreenshotOption::CopyToClipboard, true));
+  // An option left out follows the setting, whichever way that is.
+  CHECK(arg->enabled(ScreenshotOption::SaveToFile, true));
+  CHECK(!arg->enabled(ScreenshotOption::SaveToFile, false));
+  CHECK_EQ(
+      umbriel::screenshotArgText(*arg),
+      std::string("--annotate --no-copy-to-clipboard --directory '~/My shots' --quality 80")
+  );
+
+  CHECK(parseAction("screenshot-output --pick --no-freeze-screen", bind));
+  for (const std::string_view invalid :
+       {"screenshot-output DP-1 --pick", "screenshot-region --pick", "screenshot-output --pick --pick",
+        "screenshot-output --freeze-screen", "screenshot-all --confirm-region", "screenshot-all --unknown",
+        "screenshot-all --annotate --no-annotate", "screenshot-all --format", "screenshot-all --format bmp",
+        "screenshot-all --no-format", "screenshot-all --quality 0", "screenshot-all --quality 101",
+        "screenshot-all --quality 8x", "screenshot-all --directory ' '", "screenshot-all --pipe cat --annotate"}) {
+    CHECK(!parseAction(invalid, bind));
+  }
+  CHECK(parseAction("screenshot-region --pipe cat --no-confirm-region --freeze-screen", bind));
+}
+
+UMBRIEL_TEST(screenshotOptionTableFollowsItsEnum) {
+  // Options index the table by their enum value.
+  const auto specs = umbriel::screenshotOptionSpecs();
+  for (size_t i = 0; i < specs.size(); ++i) {
+    CHECK_EQ(static_cast<size_t>(specs[i].option), i);
+  }
+}
+
 UMBRIEL_TEST(payloadAlternativeMatchesTheDeclaredArgKind) {
   // The whole point of the variant: the spec's argKind and the payload the
   // parser produces cannot drift apart.
@@ -891,6 +929,12 @@ UMBRIEL_TEST(payloadAlternativeMatchesTheDeclaredArgKind) {
       break;
     case ActionArgKind::WindowMoveBy:
       input += " 1 1";
+      break;
+    case ActionArgKind::WindowOpacitySet:
+      input += " 0.5";
+      break;
+    case ActionArgKind::WindowOpacityModify:
+      input += " +0.1";
       break;
     }
     CHECK(parseAction(input, bind));
@@ -980,6 +1024,12 @@ UMBRIEL_TEST(payloadAlternativeMatchesTheDeclaredArgKind) {
     case ActionArgKind::WindowMoveBy:
       CHECK(umbriel::payloadIf<umbriel::WindowMoveByArg>(bind) != nullptr);
       break;
+    case ActionArgKind::WindowOpacitySet:
+      CHECK(umbriel::payloadIf<umbriel::WindowOpacitySetArg>(bind) != nullptr);
+      break;
+    case ActionArgKind::WindowOpacityModify:
+      CHECK(umbriel::payloadIf<umbriel::WindowOpacityModifyArg>(bind) != nullptr);
+      break;
     }
   }
 }
@@ -1003,8 +1053,6 @@ UMBRIEL_TEST(rejectsUnknownActions) {
 
 // action spec table
 UMBRIEL_TEST(everyActionSpecRoundTripsThroughParseAction) {
-  // The registry is duplicated across the enum, this table, and the dispatch
-  // switch. At minimum, every advertised name must parse back to its action.
   for (const auto& spec : umbriel::actionSpecs()) {
     Keybind bind;
     std::string input(spec.name);
@@ -1080,6 +1128,12 @@ UMBRIEL_TEST(everyActionSpecRoundTripsThroughParseAction) {
     case ActionArgKind::WindowMoveBy:
       input += " 1 1";
       break;
+    case ActionArgKind::WindowOpacitySet:
+      input += " 0.5";
+      break;
+    case ActionArgKind::WindowOpacityModify:
+      input += " +0.1";
+      break;
     }
     if (!parseAction(input, bind)) {
       CHECK(parseAction(input, bind));
@@ -1089,40 +1143,12 @@ UMBRIEL_TEST(everyActionSpecRoundTripsThroughParseAction) {
   }
 }
 
-UMBRIEL_TEST(actionSpecNamesAreUniqueAndSorted) {
-  const auto specs = umbriel::actionSpecs();
-  CHECK(!specs.empty());
-  CHECK(std::ranges::is_sorted(specs, {}, &umbriel::ActionSpec::name));
-  for (size_t i = 1; i < specs.size(); ++i) {
-    CHECK(specs[i - 1].name != specs[i].name);
-  }
-}
-
-UMBRIEL_TEST(everyActionHasASpec) {
-  // actions.cpp guards the handler table with a consteval check; this guards the name table, so no action is
-  // unbindable and unreachable over IPC.
-  std::array<bool, static_cast<size_t>(KeybindAction::Count)> named{};
+UMBRIEL_TEST(usageNamesExactlyTheFlagsTheGrammarTakes) {
   for (const auto& spec : umbriel::actionSpecs()) {
-    named[static_cast<size_t>(spec.action)] = true;
-  }
-  // Enumerator 0 is None, which is never bindable. On failure the reported
-  // "got" value is the index of the first action that has no name.
-  size_t firstUnnamed = named.size();
-  for (size_t action = 1; action < named.size(); ++action) {
-    if (!named[action]) {
-      firstUnnamed = action;
-      break;
-    }
-  }
-  CHECK_EQ(firstUnnamed, named.size());
-}
-
-UMBRIEL_TEST(parameterizedSpecsDeclareAParam) {
-  for (const auto& spec : umbriel::actionSpecs()) {
-    if (spec.argKind == ActionArgKind::None) {
-      CHECK(spec.param.empty());
-    } else {
-      CHECK(!spec.param.empty());
+    const umbriel::ActionArgSpec args = umbriel::actionArgSpec(spec.argKind);
+    CHECK_EQ(args.usage.empty(), spec.argKind == ActionArgKind::None);
+    for (const auto& flag : umbriel::kActionFlags) {
+      CHECK_EQ(args.usage.contains(flag.word), (args.flags & flag.mask) != 0);
     }
   }
 }
@@ -1198,8 +1224,7 @@ UMBRIEL_TEST(defaultKeybindsAreUsable) {
 }
 
 // Every name `umbriel msg --help` and the keybind reader advertise must round-trip through parseAction with an
-// argument of the kind its spec declares, and its help text must describe that same argument. The enum, kActionSpecs,
-// and parseAction's switch must agree.
+// argument of the kind its spec declares.
 UMBRIEL_TEST(everyAdvertisedActionParsesWithItsDeclaredArgument) {
   const auto sampleFor = [](ActionArgKind kind) -> std::string {
     switch (kind) {
@@ -1263,82 +1288,12 @@ UMBRIEL_TEST(everyAdvertisedActionParsesWithItsDeclaredArgument) {
       return " center 1 1";
     case ActionArgKind::WindowMoveBy:
       return " 1 1";
+    case ActionArgKind::WindowOpacitySet:
+      return " 0.5";
+    case ActionArgKind::WindowOpacityModify:
+      return " +0.1";
     }
     return {};
-  };
-
-  const auto paramFor = [](ActionArgKind kind) -> std::string_view {
-    switch (kind) {
-    case ActionArgKind::None:
-      return "";
-    case ActionArgKind::Screenshot:
-      return "[--pipe <command>]";
-    case ActionArgKind::ScreenshotOutput:
-      return "[<output>] [--pipe <command>]";
-    case ActionArgKind::Command:
-      return "<cmd...>";
-    case ActionArgKind::Submap:
-      return "<name>";
-    case ActionArgKind::Fraction:
-      return "<fraction>";
-    case ActionArgKind::WorkspaceMoveToOutput:
-      return "<destination> [<name> | --index <1-64> [--output <output>]]";
-    case ActionArgKind::Workspace:
-      return "<name> | --index <1-64> [--output <output>]";
-    case ActionArgKind::WorkspaceSwitch:
-      return "<name> [--create] [--pull] | --index <1-64> [--output <output>]";
-    case ActionArgKind::WorkspaceDestination:
-      return "<name> [--create] | --index <1-64> [--output <output>]";
-    case ActionArgKind::WorkspaceReturnHome:
-      return "[<name> | --index <1-64> [--output <output>] | --all]";
-    case ActionArgKind::WindowEffectSet:
-      return "<name> [--window <window-id>]";
-    case ActionArgKind::WindowEffectCycle:
-      return "[<pool>] [--window <window-id>]";
-    case ActionArgKind::ScreenEffectSet:
-      return "<name> [--output <output>]";
-    case ActionArgKind::ScreenEffectCycle:
-      return "[<pool>] [--output <output>]";
-    case ActionArgKind::CursorEffectSet:
-      return "<name>";
-    case ActionArgKind::CursorEffectCycle:
-      return "[<pool>]";
-    case ActionArgKind::Output:
-      return "<output>";
-    case ActionArgKind::OptionalOutput:
-      return "[<output>]";
-    case ActionArgKind::OptionalScratchpad:
-      return "[<scratchpad>]";
-    case ActionArgKind::WindowId:
-      return "<window-id>";
-    case ActionArgKind::OptionalWindowId:
-      return "[<window-id>]";
-    case ActionArgKind::FractionDelta:
-      return "<delta>";
-    case ActionArgKind::LayoutMode:
-      return "<scrolling|dwindle|master|stacking|toggle [mode1 mode2 ...]>";
-    case ActionArgKind::ArrangeLayout:
-      return "<scrolling|dwindle|master>";
-    case ActionArgKind::WindowRegion:
-      return "<left|right|top|bottom|top_left|top_right|bottom_left|bottom_right>";
-    case ActionArgKind::ColumnDisplay:
-      return "<normal|tabbed>";
-    case ActionArgKind::Index:
-      return "<index>";
-    case ActionArgKind::SdrWhite:
-      return "<nits> [--output <output>]";
-    case ActionArgKind::SkipConfirmation:
-      return "[skip-confirmation]";
-    case ActionArgKind::OverviewMode:
-      return "[spread]";
-    case ActionArgKind::WindowSwitcher:
-      return "[all|output|workspace|current] [reverse]";
-    case ActionArgKind::WindowMoveTo:
-      return "<anchor> <x> <y> [--window <window-id>]";
-    case ActionArgKind::WindowMoveBy:
-      return "<delta-x> <delta-y> [--window <window-id>]";
-    }
-    return "";
   };
 
   size_t swept = 0;
@@ -1360,9 +1315,6 @@ UMBRIEL_TEST(everyAdvertisedActionParsesWithItsDeclaredArgument) {
       CHECK(parseAction(spec.name, bare));
       CHECK(bare.action == spec.action);
     }
-    // `msg --help` and docs/user/actions.md render `param` verbatim, so it is what the user types against.
-    const std::string_view expectedParam = paramFor(spec.argKind);
-    CHECK_EQ(std::string(spec.param), std::string(expectedParam));
     ++swept;
   }
   CHECK(swept > 100);
@@ -1575,12 +1527,15 @@ UMBRIEL_TEST(parsesRegionActionsAndRejectsRemovedNames) {
 }
 
 UMBRIEL_TEST(splitsActionStringsLikeAShell) {
-  const auto words = umbriel::splitActionString(R"(a 'b c' "d \"e\"" f\ g)");
-  CHECK(words.has_value());
+  std::vector<std::string> words;
+  CHECK(umbriel::splitActionString(R"(a 'b c' "d \"e\"" f\ g)", words));
   CHECK((words == std::vector<std::string>{"a", "b c", "d \"e\"", "f g"}));
-  CHECK((umbriel::splitActionString(R"(a"b c" '' "")") == std::vector<std::string>{"ab c", "", ""}));
-  CHECK(!umbriel::splitActionString(R"("x)").has_value());
-  CHECK(!umbriel::splitActionString(R"(x\)").has_value());
+  CHECK(umbriel::splitActionString(R"(a"b c" '' "")", words));
+  CHECK((words == std::vector<std::string>{"ab c", "", ""}));
+  CHECK(!umbriel::splitActionString(R"("x)", words));
+  CHECK(words.empty());
+  CHECK(!umbriel::splitActionString(R"('workspace-switch' x\)", words));
+  CHECK((words == std::vector<std::string>{"workspace-switch"}));
 }
 
 UMBRIEL_TEST(spawnKeepsTheRawRestOfAConfigString) {
@@ -1645,6 +1600,124 @@ UMBRIEL_TEST(workspaceOutputTargetsReuseWorkspaceSelectors) {
         "workspace-move-to-output current --index 65", "workspace-move-to-output:DP-2/WEB/DP-1",
         "workspace-move-to-output DP-2 --index 2 --output DP-1 --output DP-3"}) {
     Keybind bind;
+    CHECK(!parseAction(input, bind));
+  }
+}
+
+UMBRIEL_TEST(windowSetOpacityActionParseArgs) {
+  using umbriel::WindowOpacitySetArg;
+  Keybind bind;
+  CHECK(parseAction("window-set-opacity 0.0", bind));
+  CHECK(bind.action == KeybindAction::WindowSetOpacity);
+  const auto* arg = umbriel::payloadIf<WindowOpacitySetArg>(bind);
+  CHECK(arg != nullptr && arg->id.empty() && arg->opacity.has_value());
+  if (arg != nullptr && arg->opacity.has_value()) {
+    CHECK_NEAR(*arg->opacity, 0.0, 1e-9);
+  }
+
+  CHECK(parseAction("window-set-opacity 0.5", bind));
+  arg = umbriel::payloadIf<WindowOpacitySetArg>(bind);
+  CHECK(arg != nullptr && arg->id.empty() && arg->opacity.has_value());
+  if (arg != nullptr && arg->opacity.has_value()) {
+    CHECK_NEAR(*arg->opacity, 0.5, 1e-9);
+  }
+
+  CHECK(parseAction("window-set-opacity 1.0", bind));
+  arg = umbriel::payloadIf<WindowOpacitySetArg>(bind);
+  CHECK(arg != nullptr && arg->id.empty() && arg->opacity.has_value());
+  if (arg != nullptr && arg->opacity.has_value()) {
+    CHECK_NEAR(*arg->opacity, 1.0, 1e-9);
+  }
+
+  CHECK(parseAction("window-set-opacity reset", bind));
+  arg = umbriel::payloadIf<WindowOpacitySetArg>(bind);
+  CHECK(arg != nullptr && arg->id.empty() && !arg->opacity.has_value());
+
+  CHECK(parseAction("window-set-opacity 0.75 --window abc", bind));
+  arg = umbriel::payloadIf<WindowOpacitySetArg>(bind);
+  CHECK(arg != nullptr && arg->id == "abc" && arg->opacity.has_value());
+  if (arg != nullptr && arg->opacity.has_value()) {
+    CHECK_NEAR(*arg->opacity, 0.75, 1e-9);
+  }
+
+  CHECK(parseAction("window-set-opacity --window xyz reset", bind));
+  arg = umbriel::payloadIf<WindowOpacitySetArg>(bind);
+  CHECK(arg != nullptr && arg->id == "xyz" && !arg->opacity.has_value());
+}
+
+UMBRIEL_TEST(windowSetOpacityActionRejectMalformedArgs) {
+  Keybind bind;
+  for (const std::string_view input : {
+           "window-set-opacity",
+           "window-set-opacity ''",
+           "window-set-opacity -0.1",
+           "window-set-opacity 1.1",
+           "window-set-opacity nan",
+           "window-set-opacity inf",
+           "window-set-opacity -inf",
+           "window-set-opacity abc",
+           "window-set-opacity 0.5 0.6",
+           "window-set-opacity 0.5 --window",
+           "window-set-opacity 0.5 --output DP-1",
+           "window-set-opacity reset extra",
+       }) {
+    CHECK(!parseAction(input, bind));
+  }
+}
+
+UMBRIEL_TEST(windowModifyOpacityActionParseArgs) {
+  using umbriel::WindowOpacityModifyArg;
+  Keybind bind;
+  CHECK(parseAction("window-modify-opacity +0.1", bind));
+  CHECK(bind.action == KeybindAction::WindowModifyOpacity);
+  const auto* arg = umbriel::payloadIf<WindowOpacityModifyArg>(bind);
+  CHECK(arg != nullptr && arg->id.empty());
+  if (arg != nullptr) {
+    CHECK_NEAR(arg->delta, 0.1, 1e-9);
+  }
+
+  CHECK(parseAction("window-modify-opacity -0.2", bind));
+  arg = umbriel::payloadIf<WindowOpacityModifyArg>(bind);
+  CHECK(arg != nullptr && arg->id.empty());
+  if (arg != nullptr) {
+    CHECK_NEAR(arg->delta, -0.2, 1e-9);
+  }
+
+  CHECK(parseAction("window-modify-opacity 0.5 --window abc", bind));
+  arg = umbriel::payloadIf<WindowOpacityModifyArg>(bind);
+  CHECK(arg != nullptr && arg->id == "abc");
+  if (arg != nullptr) {
+    CHECK_NEAR(arg->delta, 0.5, 1e-9);
+  }
+
+  CHECK(parseAction("window-modify-opacity -1.0", bind));
+  arg = umbriel::payloadIf<WindowOpacityModifyArg>(bind);
+  CHECK(arg != nullptr && arg->id.empty());
+  if (arg != nullptr) {
+    CHECK_NEAR(arg->delta, -1.0, 1e-9);
+  }
+}
+
+UMBRIEL_TEST(windowModifyOpacityActionRejectMalformedArgs) {
+  Keybind bind;
+  for (const std::string_view input : {
+           "window-modify-opacity",
+           "window-modify-opacity ''",
+           "window-modify-opacity 0",
+           "window-modify-opacity 0.0",
+           "window-modify-opacity +0.0",
+           "window-modify-opacity -0.0",
+           "window-modify-opacity 1.5",
+           "window-modify-opacity -1.5",
+           "window-modify-opacity nan",
+           "window-modify-opacity inf",
+           "window-modify-opacity -inf",
+           "window-modify-opacity ++0.1",
+           "window-modify-opacity +-0.1",
+           "window-modify-opacity 0.1 0.2",
+           "window-modify-opacity 0.1 --window",
+           "window-modify-opacity 0.1 --output DP-1",
+       }) {
     CHECK(!parseAction(input, bind));
   }
 }

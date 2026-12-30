@@ -191,10 +191,13 @@ namespace umbriel {
         effects.presets.push_back(std::move(preset));
         if (overlay) {
           const size_t index = effects.presets.size() - 1;
-          addEffectReference(
-              context.effectReferences, path + ".overlay", *overlay, EffectKind::Window, false,
-              [&effects, index] { effects.presets[index].overlay.clear(); }
-          );
+          context.effectReferences.push_back({
+              .context = path + ".overlay",
+              .name = overlay->first,
+              .kind = EffectKind::Window,
+              .source = overlay->second,
+              .clear = [&effects, index] { effects.presets[index].overlay.clear(); },
+          });
         }
       }
     }
@@ -271,10 +274,13 @@ namespace umbriel {
           auto& members = effects.pools[poolIndex].members;
           const size_t memberIndex = members.size();
           members.push_back(*value);
-          addEffectReference(
-              context.effectReferences, path + ".choose", {*value, member.source()}, *kind, false,
-              [&effects, poolIndex, memberIndex] { effects.pools[poolIndex].members[memberIndex].clear(); }
-          );
+          context.effectReferences.push_back({
+              .context = path + ".choose",
+              .name = *value,
+              .kind = *kind,
+              .source = member.source(),
+              .clear = [&effects, poolIndex, memberIndex] { effects.pools[poolIndex].members[memberIndex].clear(); },
+          });
         }
       }
     }
@@ -294,8 +300,8 @@ namespace umbriel {
           registry::boolean("border_unfocused", &Effects::borderUnfocused),
           effectField("frame", &Effects::frame, EffectKind::Frame),
           effectField("border", &Effects::border, EffectKind::Border),
-          effectField("backdrop", &Effects::backdrop, EffectKind::Backdrop),
           effectField("window", &Effects::window, EffectKind::Window),
+          effectField("backdrop", &Effects::backdrop, EffectKind::Backdrop),
           effectField("screen", &Effects::screen, EffectKind::Screen),
           effectField("screen_cast", &Effects::screenCast, EffectKind::Screen),
           effectField("cursor", &Effects::cursor, EffectKind::Cursor),

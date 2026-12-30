@@ -75,7 +75,7 @@ The archive is linked as a whole so its internal utility symbols survive distrib
 - tomlplusplus
 - nlohmann-json
 - xcb, xcb-icccm, xcb-ewmh, and xcb-shape
-- xcb-render, xcb-xfixes, xcb-xinput, xcb-xtest, and libei 1.3 or newer when the `tests` feature is enabled
+- xcb-present, xcb-render, xcb-xfixes, xcb-xinput, xcb-xtest, and libei 1.3 or newer when the `tests` feature is enabled
 - EGL, GLES2, and GBM
 - lcms2, optional (the single `lcms2` meson feature option gates both ICC paths); without it `umbrielfx` rejects client ICC profiles and keeps only its parametric color transforms, the compositor's ICC characterization for `color_profile` falls back to a warning plus the EDID chain, and `icc_v2_v4` is not advertised
 - jemalloc on glibc, optional
@@ -177,7 +177,7 @@ Home Manager and hjem leave the user config absent when `programs.umbriel.settin
 
 Install `umbriel.desktop` under `share/wayland-sessions` so display managers can discover the session. It invokes `start-umbriel`. Among enabled integrations, a reachable explicit `DINIT_SOCKET_PATH` selects dinit; otherwise the launcher prefers a reachable systemd user manager, then dinit, then direct execution.
 
-For native launches with a supported account shell listed in `/etc/shells`, `start-umbriel` first enters that shell as a noninteractive login shell. This loads exported values from shell-specific login files such as zsh's `~/.zprofile`, while interactive files such as `~/.zshrc` remain outside the session startup path. The direct fallback inherits that environment after discarding graphical variables owned by the new session.
+For native launches with a supported account shell listed in `/etc/shells`, or in `/usr/share/defaults/shells` when `/etc/shells` is not readable, `start-umbriel` first enters that shell as a noninteractive login shell. This loads exported values from shell-specific login files such as zsh's `~/.zprofile`, while interactive files such as `~/.zshrc` remain outside the session startup path. The direct fallback inherits that environment after discarding graphical variables owned by the new session.
 
 An external service manager can invoke `start-umbriel` as its service process. That fast path does not enter the login shell and instead preserves the manager-provided environment.
 

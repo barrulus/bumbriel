@@ -129,7 +129,7 @@ Where each kind draws:
 - **animation** binds to an animation event through `[animation.<event>] effect = "<name>"`. The event's `enabled`, `duration_ms`, and `curve` still own its timeline; see [Animation](animation.md#custom-effects).
 - **border** draws on the focused window's border ring while the window is decorated, not fullscreen, and not urgent; with `[effects].border_unfocused = true` or `border_effect_unfocused = true` in a matching window rule, it also draws on eligible unfocused windows. A rule's explicit `false` keeps that window's effect focused-only. `padding` reserves transparent space around the ring for the effect to paint into.
 - **window** draws over each window in place, regardless of focus, including undecorated and fullscreen windows. It follows the window through opening, closing, moving, workspace switches, and the overview. A floating window with client-side decorations and `corner_radius = 0` has no rounding to mask against, so the effect also shades the transparent margin the client draws around such a window.
-- **backdrop** replaces the built-in blur behind a window or layer surface with a custom shader selected by `backdrop_effect` in a window or [layer rule](layer-rules.md#backdrop-shaders). It works with built-in blur disabled and leaves the client contents above it. See [Backdrop shaders](#backdrop-shaders).
+- **backdrop** replaces the built-in blur behind a window or layer surface with a custom shader. Select a preset or pool for windows with `effects.backdrop` or a window rule's `backdrop_effect`. A [layer rule](layer-rules.md#backdrop-shaders) accepts a single preset. It works with built-in blur disabled and leaves the client contents above it. See [Backdrop shaders](#backdrop-shaders).
 - **screen** draws over the whole output after everything else, except the cursor effect and the software cursor.
 - **cursor** draws in a square of `radius` logical pixels around the pointer (`0` covers the whole output), after the screen effect, only on the output currently holding the pointer, clipped at that output's edges. It runs before the software cursor is drawn and never shades the cursor image, and never affects a hardware cursor. It hides when the compositor hides the pointer; a client that hides its own cursor image does not by itself turn the effect off. Motion-history shaders expand the rectangle to cover the retained path, with `radius` padding.
 
@@ -148,13 +148,15 @@ Presets and pools share a namespace. Names must be non-empty, cannot be `off`, a
 | `passes`          | window, backdrop | none     | Ordered array of 1–8 `{ shader = "file.glsl" }` tables. Each source has the same 256 KiB limit.                      |
 | `palette`         | all              | `false`  | Supply `[colors]` accent and status colors to the program.                                                           |
 | `padding`         | border           | `0`      | Transparent space around the ring the effect may paint, 0 to 1024.                                                   |
-| `speed`           | border, frame    | `1.0`    | Multiplier on `umbriel_time`, 0 to 10. `0` holds `umbriel_time` at zero.                                             |
-| `animated`        | border, frame    | `true`   | `false` freezes `umbriel_time` at zero.                                                                              |
+| `speed`           | border, frame    | `1.0`    | Multiplier on `umbriel_time`, 0 to 10. `0` has the same effect as `animated = false`.                                |
+| `animated`        | border, frame    | `true`   | `false` freezes `umbriel_time` at zero and, unless the program reads audio or feedback, keeps the regular shadow.    |
 | `overlay`         | border           | `""`     | A window preset drawn over the client after its window effect, while the border effect applies.                      |
 | `light.spread`    | border           | `80`     | How far light from the ring spills, 1 to 256 logical pixels. Defining `[effects.preset.<name>.light]` enables light. |
 | `light.intensity` | border           | `1.0`    | Light gain, 0 to 4.                                                                                                  |
 | `light.threshold` | border           | `0.5`    | Brightness a ring pixel needs before it emits, 0 to 1.                                                               |
 | `radius`          | cursor           | `0`      | Padding around the pointer (or retained motion path), 0 to 4096; `0` covers the output.                              |
+
+A border program that never reads `umbriel_time` keeps the regular shadow with `animated = true` too, unless it reads audio or feedback. The regular shadow ignores what the program draws; any other border's shadow follows it.
 
 Border light is built from the ring in buffer pixels, so the same preset's brightness differs across output scales. The light itself stacks below panels and pinned windows, above a window being dragged.
 
@@ -269,7 +271,7 @@ Unrelated reloads and renderer recovery retain assignments. Effects reloads prun
 
 ## Inspect selections
 
-`umbriel effects` prints presets with program states, pools with exact hold counts, the cursor selection, and window/output owners. `--json` provides the same data for scripts. States are `inert`, `unreferenced`, `failed`, and `compiled`. Only reached pools compile their members. Named keybinds and enabled hot corners are prepared before their first trigger; an IPC-only name compiles synchronously on first selection. Suppressed runtime overrides remain roots; inactive pool history does not.
+`umbriel effects` prints presets with program states, pools with exact hold counts, the cursor selection, and window/output owners. `--json` provides the same data for scripts. States are `inert`, `unreferenced`, `failed`, and `compiled`. Only reached pools compile their members. Named keybinds and enabled hot corners and edges are prepared before their first trigger; an IPC-only name compiles synchronously on first selection. Suppressed runtime overrides remain roots; inactive pool history does not.
 
 `umbriel windows --json` and `subscribe windows` include `border_effect`, `window_effect`, and `backdrop_effect` with `name`, `pool`, `source` (`default`, `rule`, or `runtime`), and `suppressed`; borders also expose `overlay`. Inspection never picks, compiles, or binds. Screen assignments are in `effects`, not `outputs`. See [IPC](ipc.md).
 
@@ -396,7 +398,7 @@ tint = "#FFFFFF0F"
 | Key          | Range       | Effect                                                                                                                           |
 | ------------ | ----------- | -------------------------------------------------------------------------------------------------------------------------------- |
 | `refraction` | −128 to 128 | Displacement in logical pixels at the edge. Positive values sample toward the center and negative values sample beyond the edge. |
-| `bezel`      | 1 to 256    | Width of the curved edge in logical pixels. On narrow surfaces the width and displacement scale down together.                   |
+| `bezel`      | 1 to 256    | Width of the curved edge in logical pixels. On narrow surfaces, opposing bezels cancel at the center but not at the edges.       |
 | `dispersion` | 0 to 1      | Separate the red and blue samples. Set to zero for no color fringe.                                                              |
 | `highlight`  | 0 to 1      | Strength of directional light on the rim.                                                                                        |
 | `outline`    | 0 to 1      | Strength of a uniform line one logical pixel wide.                                                                               |
@@ -420,7 +422,7 @@ Referenced presets compile at startup, on effects reload, and during runtime act
 
 ## Cost
 
-Unreferenced presets and pools add no rendering work. Named keybinds and enabled hot corners prepare programs before use; selections retain bookkeeping state. A border effect renders the ring through a capture and one program pass per frame on each window it draws: the focused window, and eligible unfocused windows allowed by the global setting or a window rule. It requests extra frames only while its program reads `umbriel_time` and its clock advances, capped by `max_fps`. Light adds a second program pass and a blurred pyramid where the ring draws, and a blend on every output its light reaches. Each window preset or border overlay copies the drawn client area once per frame. Each extra pass adds texture traffic. A chain uses up to two reusable intermediate buffers at the current render target size, plus any feedback history. Screen and cursor effects each run one pass over the output or the radius square and disable direct scanout on that output. Drag physics costs only while a window is held or settling. With `in_capture = false`, a pending screencopy or image-copy capture of an output composes its frame twice whenever any window, screen, or cursor effect is visible on that output.
+Unreferenced presets and pools add no rendering work. Named keybinds and enabled hot corners and edges prepare programs before use; selections retain bookkeeping state. A border effect renders the ring through a capture and one program pass per frame on each window it draws: the focused window, and eligible unfocused windows allowed by the global setting or a window rule. It requests extra frames only while its program reads `umbriel_time` and its clock advances, capped by `max_fps`. Light adds a second program pass and a blurred pyramid where the ring draws, and a blend on every output its light reaches. Each window preset or border overlay copies the drawn client area once per frame. Each extra pass adds texture traffic. A chain uses up to two reusable intermediate buffers at the current render target size, plus any feedback history. Screen and cursor effects each run one pass over the output or the radius square and disable direct scanout on that output. Drag physics costs only while a window is held or settling. With `in_capture = false`, a pending screencopy or image-copy capture of an output composes its frame twice whenever any window, screen, or cursor effect is visible on that output.
 
 ## Curved windows (prototype)
 

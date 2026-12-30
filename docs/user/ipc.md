@@ -63,7 +63,7 @@ Programs run an [action](actions.md) with a typed request instead of the words p
 | Argument form (see [Actions](actions.md#argument-forms)) | Fields                                                                                                                                                                                                                                                                                    |
 | -------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `<cmd...>`                                               | `command`: string, run through the shell                                                                                                                                                                                                                                                  |
-| screenshots                                              | optional `pipe` string containing a shell command. Only `screenshot-output` accepts an optional `output` string                                                                                                                                                                           |
+| screenshots                                              | optional `pipe` string containing a shell command, and the [options](actions.md#screenshots) with underscores: booleans for switches, an integer `quality`, strings otherwise. `screenshot-output` also accepts an optional `output` string or `pick` boolean                             |
 | submap `<name>`                                          | `submap`: string                                                                                                                                                                                                                                                                          |
 | `<fraction>`                                             | `fraction`: number                                                                                                                                                                                                                                                                        |
 | `<delta>`                                                | `delta`: number                                                                                                                                                                                                                                                                           |
@@ -103,7 +103,7 @@ Programs run an [action](actions.md) with a typed request instead of the words p
 {"cmd":"action","action":"session-quit","skip_confirmation":true}
 ```
 
-Window entries include IDs, application identity, process ID, geometry, output, workspace, and scratchpad membership. X11 windows report the process ID they publish as `_NET_WM_PID`, or `-1` when they publish none. A member of a [tab group](tab-groups.md) reports `tabbed`, its place among the group's tabs as `tab_index` (from 0, `-1` outside a group), and `tab_hidden` while its group shows another tab; the plain listing marks it `tab` instead of `tile`.
+Window entries include IDs, application identity, the `sandbox_engine` of the client's [security context](security.md#sandboxed-wayland-clients) (empty outside one), process ID, geometry, output, workspace, and scratchpad membership. X11 windows report the process ID they publish as `_NET_WM_PID`, or `-1` when they publish none. A member of a [tab group](tab-groups.md) reports `tabbed`, its place among the group's tabs as `tab_index` (from 0, `-1` outside a group), and `tab_hidden` while its group shows another tab; the plain listing marks it `tab` instead of `tile`.
 
 `{"cmd":"focused-window"}` answers with the focused window's listing entry: the window the window actions act on. The seat's focused window wins (for a modal dialog, the dialog itself; for a visible scratchpad window holding the keyboard, that window); while a layer surface or the overview holds the keyboard, the answer falls back to the pointer output's active workspace's remembered focus; and the reply is `{"err": "no focused window"}` while a scratchpad owns the seat with no window focused, or when nothing is focused. The entry is exactly a `windows` entry for that window; its `focused` member stays the workspace-local remembered focus and does not select which window the query answers about.
 
@@ -218,7 +218,7 @@ The connection first receives the current state of each family, then a new snaps
 | `outputs`         | Outputs appearing or leaving, enablement, power, mode, position, scale, transform, variable refresh, HDR, usable area, focus, or active workspace |
 | `session_lock`    | [Session lock](#session-lock) requested, confirmed, abandoned or released                                                                         |
 
-Payloads are full snapshots rather than deltas. Replace local state with the newest event instead of trying to merge increments. Identical consecutive payloads are omitted. `windows`, `workspaces`, `layers`, and `outputs` send at most one snapshot every 16 ms, so a burst of changes skips intermediate states and always ends with the newest one.
+Payloads are full snapshots rather than deltas. Replace local state with the newest event instead of trying to merge increments. Identical consecutive payloads are omitted. `windows`, `workspaces`, `layers`, and `outputs` send at most one snapshot every 16 ms, so a burst of changes skips intermediate states and always ends with the newest one. When a change affects both `outputs` and `workspaces`, the `outputs` event comes first.
 
 Floating-window moves and windows carried by `xdg-toplevel-drag-v1` are reported while the drag is still held; `x` and `y` follow the drag position, including when a carried window normally belongs to the tiled layout. Outside a drag, positions report layout targets rather than animation progress. Size updates follow committed client geometry, including mouse and keyboard resizes.
 
@@ -247,7 +247,7 @@ Every command advances the serial, even when it selects the same source or mode 
 
 ### Theme payload
 
-The `theme` event mirrors `[colors]`, `[colors.border]`, `[colors.overview]`, and `appearance.corner_radius`:
+The `theme` event mirrors `[colors]`, `[colors.border]`, `[colors.overview]`, and `appearance.corner_radius`. `overview.shadow` carries `colors.shadow` when `colors.overview.shadow` is omitted:
 
 ```json
 {
@@ -271,7 +271,8 @@ The `theme` event mirrors `[colors]`, `[colors.border]`, `[colors.overview]`, an
     "overview": {
       "background_tint": "#10101430",
       "workspace_background": "#00000044",
-      "badge": "#7AA3FFFF"
+      "badge": "#7AA3FFFF",
+      "shadow": "#0000007F"
     },
     "corner_radius": 12
   }
@@ -292,7 +293,7 @@ umbriel subscribe screencast
 umbriel subscribe session_lock
 ```
 
-It writes one JSON line per event until Umbriel exits or the reader closes:
+It writes one JSON line per event until Umbriel exits, the reader closes, or a single line exceeds 1 MiB:
 
 ```sh
 umbriel subscribe workspaces |
@@ -385,7 +386,7 @@ Umbriel replies with `{"ok":{"id":1,"timeout_ms":15000}}` after applying the lay
 - `{"cmd":"output-confirm","id":1}` saves the previewed changes and ends the countdown.
 - `{"cmd":"output-revert","id":1}` restores the previous layout immediately.
 
-Both return `{"ok":null}` on success. A stale ID returns an error. Each request can use a fresh connection. Umbriel reverts after 15 seconds even if the client disconnects. A failed save, a successful configuration reload or a change to the set of connected displays also cancels the preview.
+Both return `{"ok":null}` on success. A stale ID returns an error. If Umbriel cannot send the preview ID, it restores the previous layout immediately. Once the reply is sent, each request can use a fresh connection. Umbriel reverts after 15 seconds without confirmation. If the restore fails, a follow-up request for that ID reports the failure. A failed save, a successful configuration reload or a change to the set of connected displays also cancels the preview.
 
 Use the same dotted `set` and `unset` keys as `config-overrides`. An unset previews the underlying value, including automatic placement. Only display settings on connected outputs are accepted. Screen effect selections take effect on confirmation and startup focus applies at the next login. Workspace and layout rules, whole tables and `unset_all` are excluded. At least one display must stay on. Only one preview can run at a time. Clear any temporary `output` overrides first. Output management changes are refused while the preview is active.
 

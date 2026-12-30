@@ -1,9 +1,16 @@
-#include "output/output.h"
+#include "config/config.h"
+#include "core/drag_threshold.h"
+#include "overview/card.h"
+#include "overview/output_presentation.h"
 #include "overview/overview.h"
+#include "overview/preview_hits.h"
+#include "overview/workspace_background.h"
+#include "scene/desktop_outputs.h"
 #include "scene/effect_registry.h"
 #include "view/view.h"
 #include "wlr.h"
 #include "workspace/workspace.h"
+#include "workspace/workspace_group.h"
 
 #include <algorithm>
 #include <cmath>
@@ -17,11 +24,11 @@ extern "C" {
 }
 
 namespace umbriel {
-  void Overview::layoutCarousel(OutputState& state, const PreviewMetrics& metrics) {
+  void OutputPresentation::layoutCarousel(const PreviewMetrics& metrics, double progress) {
     const auto& settings = config().overview.carousel;
-    const size_t count = state.workspaceBackgrounds.size();
-    while (state.carouselRows.size() < count) {
-      auto* tree = wlr_scene_tree_create(state.tree);
+    const size_t count = m_rows.size();
+    while (m_carouselRows.size() < count) {
+      auto* tree = wlr_scene_tree_create(m_tree);
       if (tree == nullptr) {
         return;
       }
@@ -36,37 +43,37 @@ namespace umbriel {
         wlr_scene_node_destroy(&tree->node);
         return;
       }
-      state.carouselRows.push_back({.tree = tree, .content = content, .projectionBounds = bounds, .face = {}});
+      m_carouselRows.push_back({.tree = tree, .content = content, .projectionBounds = bounds, .face = {}});
     }
     // Reconcile parents before deleting surplus faces: surviving windows can
     // acquire a smaller row index when an empty dynamic workspace disappears.
     for (size_t i = 0; i < count; ++i) {
-      auto& background = state.workspaceBackgrounds[i];
-      auto& row = state.carouselRows[i];
+      auto& background = m_rows[i];
+      auto& row = m_carouselRows[i];
       row.sourceBox = metrics.outputBox;
       auto* tree = row.content;
-      if (background.tree != nullptr) {
-        wlr_scene_node_reparent(&background.tree->node, tree);
-        wlr_scene_node_lower_to_bottom(&background.tree->node);
+      if (background->tree() != nullptr) {
+        wlr_scene_node_reparent(&background->tree()->node, tree);
+        wlr_scene_node_lower_to_bottom(&background->tree()->node);
       }
     }
     bool reparented = false;
-    for (const auto& card : state.cards) {
-      if (card->workspaceIndex < count) {
-        auto& row = state.carouselRows[card->workspaceIndex];
+    for (const auto& card : m_cards) {
+      if (card->row() < count) {
+        auto& row = m_carouselRows[card->row()];
         auto* parent = row.content;
-        if (card->tree->node.parent != parent) {
-          wlr_scene_node_reparent(&card->tree->node, parent);
+        if (card->node()->parent != parent) {
+          wlr_scene_node_reparent(card->node(), parent);
           reparented = true;
         }
-        if (card->tree->node.enabled) {
-          const auto& box = card->presentedBox;
-          const int border = card->view->decorationBorderWidth()
-              + card->view->decorationOuterBorderWidth()
-              + card->view->borderEffectPadding();
+        if (card->node()->enabled) {
+          const auto& box = card->presentedBox();
+          const int border =
+              card->view().chrome().decoration().totalBorderWidth() + card->view().effectBindings().borderPadding();
           const int left = std::min(row.sourceBox.x, static_cast<int>(std::floor(box.x)) - border);
-          const int top =
-              std::min(row.sourceBox.y, static_cast<int>(std::floor(box.y)) - border - card->view->titleBarHeight());
+          const int top = std::min(
+              row.sourceBox.y, static_cast<int>(std::floor(box.y)) - border - card->view().chrome().titleBarHeight()
+          );
           const int right =
               std::max(row.sourceBox.x + row.sourceBox.width, static_cast<int>(std::ceil(box.x + box.width)) + border);
           const int bottom = std::max(
@@ -78,18 +85,17 @@ namespace umbriel {
     }
     // Focus changes use restackCards; only a changed row parent needs repair here.
     if (reparented) {
-      for (const auto& card : state.cards) {
-        wlr_scene_node_raise_to_top(&card->tree->node);
+      for (const auto& card : m_cards) {
+        wlr_scene_node_raise_to_top(card->node());
       }
     }
-    while (state.carouselRows.size() > count) {
-      wlr_scene_node_destroy(&state.carouselRows.back().tree->node);
-      state.carouselRows.pop_back();
+    while (m_carouselRows.size() > count) {
+      wlr_scene_node_destroy(&m_carouselRows.back().tree->node);
+      m_carouselRows.pop_back();
     }
     const auto& output = metrics.outputBox;
-    const double progress = std::clamp(m_progress, 0.0, 1.0);
     std::array<double, 2> sceneSize{1, 1};
-    for (auto& row : state.carouselRows) {
+    for (auto& row : m_carouselRows) {
       // Reveal off-screen columns continuously. Returning to the desktop restores
       // native-resolution capture instead of upscaling the full-workspace image.
       auto& source = row.sourceBox;
@@ -111,15 +117,16 @@ namespace umbriel {
       sceneSize[1] = std::max(sceneSize[1], static_cast<double>(source.height) / output.height);
     }
     fx_animation_parameters backdrop{};
-    backdrop.progress = backdrop.linear_progress = static_cast<float>(std::clamp(m_progress, 0.0, 1.0));
+    backdrop.progress = backdrop.linear_progress = static_cast<float>(std::clamp(progress, 0.0, 1.0));
     backdrop.direction = 1;
-    auto* sky = settings.backdrop ? effectRegistry().carouselBackdropShader() : nullptr;
-    wlr_scene_node_set_animation(
-        &state.backgroundTint->node, FX_SLOT_OVERVIEW, sky, sky != nullptr ? &backdrop : nullptr
-    );
+    auto* sky = settings.backdrop ? m_context.scene.effects.carouselBackdropShader() : nullptr;
+    if (sky != nullptr) {
+      wlr_scene_node_set_enabled(&m_tint->node, true);
+    }
+    wlr_scene_node_set_animation(&m_tint->node, FX_SLOT_OVERVIEW, sky, sky != nullptr ? &backdrop : nullptr);
 
     for (size_t i = 0; i < count; ++i) {
-      auto& row = state.carouselRows[i];
+      auto& row = m_carouselRows[i];
       const auto& source = row.sourceBox;
       const std::array<double, 4> viewport{
           static_cast<double>(source.x - output.x) / output.width,
@@ -128,8 +135,8 @@ namespace umbriel {
           static_cast<double>(source.height) / output.height,
       };
       row.face = carouselFace(
-          i, count, state.rowScroll.current(), m_progress, settings.scale, state.carouselZoom, state.carouselElevation,
-          viewport, sceneSize, state.carouselPan
+          i, count, m_scroll.current(), progress, settings.scale, carouselZoom, carouselElevation, viewport, sceneSize,
+          carouselPan
       );
       // The shader's destination must cover the output, not just the packed
       // source strip. Otherwise zoom and tilt are clipped to that strip's bounds.
@@ -150,9 +157,16 @@ namespace umbriel {
       );
       wlr_scene_tree_set_clip(row.content, &source);
       // Keep wallpaper at native size/origin and extend its fill behind the extra columns.
-      layoutBackgroundRow(
-          state.workspaceBackgrounds[i], metrics, source, 1.0, output.x - source.x, output.y - source.y,
-          workspaceBackgroundRadius(), false
+      m_rows[i]->layout(
+          metrics,
+          {
+              .box =
+                  {static_cast<double>(source.x), static_cast<double>(source.y), static_cast<double>(source.width),
+                   static_cast<double>(source.height)},
+              .radius = WorkspaceBackground::radiusAt(progress),
+              .level = progress,
+              .carousel = true,
+          }
       );
       wlr_scene_node_set_enabled(&row.tree->node, row.face.visible);
       wlr_box bounds{};
@@ -177,7 +191,9 @@ namespace umbriel {
         sampling->floats[1] = static_cast<float>(captured.y - bounds.y) / bounds.height;
         sampling->floats[2] = static_cast<float>(captured.width) / bounds.width;
         sampling->floats[3] = static_cast<float>(captured.height) / bounds.height;
-        wlr_scene_node_set_animation(&row.tree->node, FX_SLOT_OVERVIEW, effectRegistry().carouselShader(), &parameters);
+        wlr_scene_node_set_animation(
+            &row.tree->node, FX_SLOT_OVERVIEW, m_context.scene.effects.carouselShader(), &parameters
+        );
         wlr_scene_node_set_animation_output_clip(&row.tree->node, &metrics.outputBox);
         wlr_scene_node_set_animation_isolation(&row.tree->node, FX_SLOT_OVERVIEW, row.tree);
       } else {
@@ -187,165 +203,158 @@ namespace umbriel {
     }
     // Convex prism faces do not intersect; far-to-near also handles the special
     // pair of orbiting planes. Picking traverses this exact order backwards.
-    state.carouselOrder.resize(count);
-    std::ranges::iota(state.carouselOrder, 0);
-    std::ranges::stable_sort(state.carouselOrder, [&](size_t a, size_t b) {
-      return state.carouselRows[a].face.depth > state.carouselRows[b].face.depth;
+    m_carouselOrder.resize(count);
+    std::ranges::iota(m_carouselOrder, 0);
+    std::ranges::stable_sort(m_carouselOrder, [&](size_t a, size_t b) {
+      return m_carouselRows[a].face.depth > m_carouselRows[b].face.depth;
     });
-    wlr_scene_node* previous = &state.tileShadows->node;
-    for (size_t i : state.carouselOrder) {
-      auto* node = &state.carouselRows[i].tree->node;
+    wlr_scene_node* previous = &m_tileShadows->node;
+    for (size_t i : m_carouselOrder) {
+      auto* node = &m_carouselRows[i].tree->node;
       wlr_scene_node_place_above(node, previous);
       previous = node;
     }
   }
 
-  Workspace* Overview::carouselPoint(double& lx, double& ly, OutputState** owner) {
-    for (const auto& state : m_outputs) {
-      PreviewMetrics metrics{};
-      if (!previewMetrics(*state, *m_server, 1.0, metrics)) {
+  Workspace* OutputPresentation::carouselPoint(double& lx, double& ly) const {
+    auto geometry = metrics(1.0);
+    if (!geometry || group() == nullptr || !wlr_box_contains_point(&geometry->outputBox, lx, ly)) {
+      return nullptr;
+    }
+    const auto& box = geometry->outputBox;
+    for (size_t index : std::views::reverse(m_carouselOrder)) {
+      const auto& row = m_carouselRows[index];
+      if (!row.tree->node.enabled) {
         continue;
       }
-      const auto& box = metrics.outputBox;
-      if (lx < box.x || ly < box.y || lx >= box.x + box.width || ly >= box.y + box.height) {
-        continue;
-      }
-      auto* group = state->output->workspaceGroup();
-      if (group == nullptr) {
-        continue;
-      }
-      for (size_t index : std::views::reverse(state->carouselOrder)) {
-        const auto& row = state->carouselRows[index];
-        if (!row.tree->node.enabled) {
-          continue;
-        }
-        if (const auto point = row.face.source((lx - box.x) / box.width, (ly - box.y) / box.height)) {
-          lx = box.x + (*point)[0] * box.width;
-          ly = box.y + (*point)[1] * box.height;
-          if (owner != nullptr) {
-            *owner = state.get();
-          }
-          return group->workspaceAt(index);
-        }
+      if (auto point = row.face.source((lx - box.x) / box.width, (ly - box.y) / box.height)) {
+        lx = box.x + (*point)[0] * box.width;
+        ly = box.y + (*point)[1] * box.height;
+        return group()->workspaceAt(index);
       }
     }
     return nullptr;
   }
 
   void Overview::zoomCarousel(double delta, double lx, double ly) {
-    if (!m_carousel || !interactive()) {
+    if (!carousel() || !interactive()) {
       return;
     }
-    cancelNavigation();
-    for (const auto& state : m_outputs) {
-      PreviewMetrics metrics{};
-      if (!previewMetrics(*state, *m_server, 1.0, metrics)) {
-        continue;
-      }
-      const auto& box = metrics.outputBox;
-      if (lx < box.x || ly < box.y || lx >= box.x + box.width || ly >= box.y + box.height) {
-        continue;
-      }
+    m_navigation.cancel();
+    if (auto* state = m_stage.on(m_context.scene.outputs.at(lx, ly))) {
       state->carouselZoom = std::clamp(state->carouselZoom * std::exp(-delta * 0.12), 0.25, 3.0);
-      applyProgress();
-      return;
+      m_stage.layout();
     }
   }
 
-  bool Overview::handleCarouselButton(uint32_t button, bool pressed, double lx, double ly) {
-    if (!interactive()) {
-      return true;
-    }
-    if (pressed) {
-      cancelNavigation();
-    }
+  void Overview::handleCarouselButton(uint32_t button, bool pressed, double lx, double ly) {
     if (button != BTN_LEFT && button != BTN_MIDDLE && button != BTN_RIGHT) {
-      return true;
+      return;
     }
+    auto* state = m_stage.on(m_context.scene.outputs.at(lx, ly));
     if (pressed) {
-      if (m_carouselPressButton != 0) {
-        return true;
+      if (m_carouselPressButton != 0 || state == nullptr) {
+        return;
       }
       m_carouselPressButton = button;
       m_pressX = lx;
       m_pressY = ly;
-      for (const auto& state : m_outputs) {
-        PreviewMetrics metrics{};
-        if (previewMetrics(*state, *m_server, 1.0, metrics) && wlr_box_contains_point(&metrics.outputBox, lx, ly)) {
-          m_carouselDragOutput = state->output;
-          m_carouselDragRow = state->rowScroll.current();
-          m_carouselDragElevation = state->carouselElevation;
-          m_carouselDragPan = state->carouselPan;
-          break;
-        }
+      m_carouselDragOutput = &state->output();
+      m_carouselDragRow = state->scroll().current();
+      m_carouselDragElevation = state->carouselElevation;
+      m_carouselDragPan = state->carouselPan;
+      if (auto* card = cardAt(m_stage, lx, ly)) {
+        m_pressView = &card->view();
       }
-      m_pressCard = cardAt(lx, ly);
-      if (const auto* close = closeButtonAt(lx, ly)) {
-        m_closePressView = close->view;
+      if (auto* close = closeButtonAt(m_stage, lx, ly)) {
+        m_stage.pressClose(&close->view());
       }
-      m_pressWorkspace = carouselPoint(lx, ly);
-      return true;
+      m_pressWorkspace = state->carouselPoint(lx, ly);
+      return;
     }
     if (button != m_carouselPressButton) {
-      return true;
+      return;
     }
     if (m_carouselDragging) {
-      // Select the nearest workspace without snapping the camera away from the
-      // angle the user left it at. Enter/closing still settles onto that face.
-      if (button == BTN_LEFT) {
-        if (auto* state = stateFor(m_carouselDragOutput)) {
-          const double row = state->rowScroll.current();
-          auto* group = state->output->workspaceGroup();
-          group->select(group->workspaceAt(static_cast<size_t>(carouselIndex(row, group->workspaceCount()))));
-          state->rowScroll.snap(row);
-        }
+      // Select the nearest workspace while retaining the angle left by the drag.
+      auto* origin = m_stage.on(m_carouselDragOutput);
+      if (button == BTN_LEFT && origin != nullptr && origin->group() != nullptr) {
+        const double row = origin->scroll().current();
+        auto* group = origin->group();
+        group->select(group->workspaceAt(static_cast<size_t>(carouselIndex(row, group->workspaceCount()))));
+        origin->scrollTo(row);
       }
       clearCarouselPress();
-      applyProgress();
-      return true;
+      m_stage.layout();
+      return;
     }
-    Card* card = std::exchange(m_pressCard, nullptr);
-    Workspace* workspace = std::exchange(m_pressWorkspace, nullptr);
-    View* close = std::exchange(m_closePressView, nullptr);
+    View* view = m_pressView;
+    Workspace* workspace = m_pressWorkspace;
+    View* close = m_stage.pressedClose();
     clearCarouselPress();
-    if (button == BTN_RIGHT) {
-      return true;
+    if (button == BTN_RIGHT || state == nullptr) {
+      return;
     }
     if (close != nullptr) {
-      const auto* target = closeButtonAt(lx, ly);
-      if (target != nullptr && target->view == close) {
-        close->requestClose();
+      const auto* target = closeButtonAt(m_stage, lx, ly);
+      if (target != nullptr && &target->view() == close) {
+        close->role().close();
       }
-      return true;
+      return;
     }
+    const auto* card = cardAt(m_stage, lx, ly);
+    const bool same = card != nullptr && &card->view() == view;
     if (button == BTN_MIDDLE) {
-      if (card != nullptr && cardAt(lx, ly) == card) {
-        card->view->requestClose();
+      if (same) {
+        view->role().close();
       }
-      return true;
+      return;
     }
-    if (!workspaceRowAlive(workspace)) {
-      return true;
+    if (m_stage.holdsRow(workspace) && state->carouselPoint(lx, ly) == workspace) {
+      land({.workspace = workspace, .focus = same ? view : workspace->focusedView()});
     }
-    double x = lx, y = ly;
-    if (carouselPoint(x, y) != workspace) {
-      return true;
+  }
+
+  void Overview::watchCarouselPointer(wlr_pointer* pointer, uint32_t button) {
+    if (!carousel() || m_carouselPressButton != button || m_carouselPointer != nullptr) {
+      return;
     }
-    if (card != nullptr && cardAt(lx, ly) == card) {
-      closeToWorkspace(workspace, card->view);
-    } else {
-      closeToWorkspace(workspace, workspace->focusedView());
+    m_carouselPointer = pointer;
+    m_carouselDeviceDestroy.notify = onCarouselDeviceDestroyed;
+    wl_signal_add(&pointer->base.events.destroy, &m_carouselDeviceDestroy);
+  }
+
+  void Overview::onCarouselDeviceDestroyed(wl_listener* listener, void* /*data*/) {
+    Overview* self;
+    self = wl_container_of(listener, self, m_carouselDeviceDestroy);
+    self->clearCarouselPress();
+  }
+
+  void Overview::clearCarouselPress() {
+    if (m_carouselPointer != nullptr) {
+      wl_list_remove(&m_carouselDeviceDestroy.link);
+      m_carouselPointer = nullptr;
     }
-    return true;
+    const bool wasDragging = std::exchange(m_carouselDragging, false);
+    m_carouselPressButton = 0;
+    m_carouselDragOutput = nullptr;
+    if (wasDragging) {
+      m_hooks.pointer.cursorChanged();
+    }
+    m_pressView = nullptr;
+    m_pressWorkspace = nullptr;
+    if (m_stage.pressedClose() != nullptr) {
+      m_stage.pressClose(nullptr);
+    }
   }
 
   void Overview::handleCarouselMotion(double lx, double ly) {
     if (m_carouselPressButton != BTN_LEFT && m_carouselPressButton != BTN_RIGHT) {
       return;
     }
-    auto* state = stateFor(m_carouselDragOutput);
-    PreviewMetrics metrics{};
-    if (state == nullptr || !previewMetrics(*state, *m_server, 1.0, metrics)) {
+    auto* state = m_stage.on(m_carouselDragOutput);
+    auto metrics = state != nullptr ? state->metrics(1.0) : std::nullopt;
+    if (!metrics) {
       return;
     }
     const double dx = lx - m_pressX, dy = ly - m_pressY;
@@ -354,21 +363,24 @@ namespace umbriel {
         return;
       }
       m_carouselDragging = true;
-      m_pressCard = nullptr;
+      m_pressView = nullptr;
       m_pressWorkspace = nullptr;
-      m_closePressView = nullptr;
+      if (m_stage.pressedClose() != nullptr) {
+        m_stage.pressClose(nullptr);
+      }
+      m_hooks.pointer.cursorChanged();
     }
-    const auto& box = metrics.outputBox;
+    const auto& box = metrics->outputBox;
     if (m_carouselPressButton == BTN_RIGHT) {
       state->carouselPan = {m_carouselDragPan[0] + dx / box.width, m_carouselDragPan[1] + dy / box.height};
     } else {
-      const auto count = state->workspaceBackgrounds.size();
-      state->rowScroll.snap(m_carouselDragRow - dx / box.width * static_cast<double>(count) / 2.0);
+      const auto count = state->rowCount();
+      state->scrollTo(m_carouselDragRow - dx / box.width * static_cast<double>(count) / 2.0);
       const double limit = config().overview.carousel.maxElevation * std::numbers::pi / 180.0;
       // Keep tilt responsive regardless of output height or the configured cap.
       constexpr double radiansPerPixel = 0.4 * std::numbers::pi / 180.0;
       state->carouselElevation = std::clamp(m_carouselDragElevation - dy * radiansPerPixel, -limit, limit);
     }
-    applyProgress();
+    m_stage.layout();
   }
 } // namespace umbriel
