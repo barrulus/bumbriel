@@ -4,6 +4,27 @@ This file collects contributor-facing details for Umbriel: design goals, stack n
 
 For dependencies and normal build commands, start with [building from source](docs/user/building.md). For what the project accepts and declines, read [SCOPE.md](SCOPE.md): it is the reference used when triaging feature requests and unsolicited pull requests.
 
+## Bumbriel continuous integration
+
+Run CI commands through `nix develop`; `flake.lock` pins the dependencies and the development shell supplies Clang tools 22 for both local formatting and CI.
+
+- `nix develop --command bash tools/ci/format.sh` checks source and documentation formatting, workflow syntax, CI shell scripts, workflow-script tests, and source dependencies.
+- `nix develop --command bash tools/ci/check.sh` runs unit tests and the PR headless regression set: layout, focus, fullscreen, window frames, curvature, and effect reloads. It runs the harness even if a unit test fails.
+- `nix develop --command bash tools/ci/check.sh debug full` runs the full headless suite.
+- `nix develop --command bash tools/ci/check.sh asan smoke` runs unit tests and the PR regressions with AddressSanitizer.
+
+`CI` runs on pushes to `main` and can be started manually with `workflow_dispatch`. It does not run on pull requests. Its `Required` summary job passes only when quality, regression tests, and the release package build all succeed. Compilation uses ccache; the Nix store is cached separately. Diagnostic artifacts and explicit Meson skip summaries are retained for seven days.
+
+`Extended checks` runs weekly and on demand: the full debug harness, the ASan regression set, full clang-tidy, and the ARM64 release package. These checks do not gate ordinary PRs. The primary supported CI environment is the locked Nix environment; rolling Arch and Alpine package feeds are no longer merge gates.
+
+Hosted CI selects the locked Mesa driver and software rendering. The ephemeral hosted runner grants its test user access to `/dev/udmabuf`, which wlroots needs for software-rendered buffer allocation; the tests themselves run unprivileged. DRM-dependent renderer tests retain their capability checks and report skips when suitable hardware is absent; a green hosted run does not establish GPU/HDR coverage. Run `just gpu-test` and the renderer tests on suitable hardware when changing those paths. Allocation or rendering failures on an available device remain failures, not automatic skips.
+
+The dependency baseline includes the fork's existing `view_curvature.cpp` access to the server animation clock and IPC notifications.
+
+Only `ci.yml`, `extended.yml`, and `release.yml` belong in `.github/workflows/`. Upstream authorship, signing, triage, project, and publishing workflows are not used in bumbriel. Run `tools/ci/format.sh` through `nix develop` before pushing an upstream sync: it rejects unexpected workflow files. This must happen locally because a newly pushed workflow can trigger before CI rejects it.
+
+The release workflow validates `v<VERSION>` tags and creates release notes; it does not publish binaries. CI needs no Noctalia organization app, project, or Cachix publishing credentials.
+
 ## Design Principles
 
 - Thin layer over wlroots 0.20 + `umbrielfx`: lean on the libraries, do not reimplement them.
@@ -40,6 +61,8 @@ The README covers routine builds and running Umbriel. Contributor checks and spe
 | `just asan`                      | Build with AddressSanitizer (see [AddressSanitizer](#addresssanitizer))                                                                                    |
 | `just run <mode> [startup]`      | Build and run a nested session, optionally spawning a command                                                                                              |
 | `just test`                      | Run the Meson test suite: unit tests plus the umbrielfx suites                                                                                             |
+| `just pre-push`                  | Run the checks a push must pass first: `tools/ci/format.sh` (CI's quality checks), then `just test`. lefthook runs it before `git push`                    |
+| `just push [args ...]`           | Run `just pre-push`, then push with `jj git push` in a jj clone or `git push` otherwise                                                                    |
 | `just gpu-test`                  | Run GPU-dependent renderer and capture checks; they need a DRM render node, so `just test` does not cover them                                             |
 | `just check [filter ...]`        | Run the headless compositor harness (`tests/harness/check.sh`): every check, or the ones whose names contain a fragment. See [Tests](#tests)               |
 | `just check-stress <name> [n]`   | Run `n` copies (default 32) of one harness check at once, to expose races that load reveals                                                                |
@@ -182,7 +205,7 @@ Static analysis uses [clang-tidy](https://clang.llvm.org/extra/clang-tidy/) with
 
 `just configure <mode>` creates a root `compile_commands.json` symlink to the selected Meson build directory, so clangd and clang-tidy see the build you are working in.
 
-The repo also includes `lefthook.yml`. Run `lefthook install` to install the pre-commit hook; it runs `just format-code` when C, C++, or shader files are staged and `just format-docs` when Markdown or MDX files are staged, then refreshes the git index for tracked formatting changes.
+The repo also includes `lefthook.yml`. Run `lefthook install` to install its hooks. The pre-commit hook runs `just format-code` when C, C++, or shader files are staged and `just format-docs` when Markdown or MDX files are staged, then refreshes the git index for tracked formatting changes. The pre-push hook runs `just pre-push`, so `git push` stops when the quality checks or unit tests fail. jj runs no git hooks, so in a jj clone push with `just push` (for example `just push --remote origin -b main`), which runs the same gate first. To keep typing `jj push`, add `push = ["util", "exec", "--", "just", "push"]` under `[aliases]` in your jj config.
 
 ### Naming Conventions
 
@@ -293,6 +316,8 @@ meson test -C build-debug --suite umbrielfx
 
 For a configured release build, enable tests first with `meson configure build-release -Dtests=enabled`.
 
+The three `protocol/syncobj_` checks require an explicit synchronization timeline. They declare `# harness: requires=drm` and report a skip under `WLR_RENDERER_FORCE_SOFTWARE=1`. Run `just check protocol/syncobj_` without that override to exercise them on hardware. Missing protocol support then fails the checks.
+
 Renderer ownership and descriptor stability need a real GPU, so that check is a tool rather than a suite entry: `umbrielfx-renderer-test` takes DRM render nodes as arguments, and `just gpu-test` passes every node the machine has. It then runs the checks in `tests/harness/gpu-checks/`, including scaled window capture through dmabuf buffers.
 
 ```sh
@@ -326,7 +351,7 @@ Leak detection is off because Mesa leaks its EGL display setup on every renderer
 
 Reports go to stderr, which for `just run asan` is the parent terminal. Where stderr is not readable, as in a session started by a display manager, redirect them: `ASAN_OPTIONS=log_path=/var/tmp/umbriel-asan just run asan` writes `/var/tmp/umbriel-asan.<pid>` instead.
 
-An ASan build still links `jemalloc` when it is installed, since `-Djemalloc` is independent of `b_sanitize`, but `libasan` precedes it in the link order and services every allocation. The `jemalloc: narenas=...` startup record in an ASan build therefore describes an allocator nothing uses; configure with `-Djemalloc=disabled` to drop it.
+ASan builds omit `jemalloc` when `-Djemalloc=auto`; explicitly enabling it with AddressSanitizer is rejected. Allocation and sized-free entry points must use the same allocator. With the pinned GLib and jemalloc, linking both can send a GLib sized free to jemalloc for memory allocated by ASan and crash before `main`.
 
 ### Profiling
 

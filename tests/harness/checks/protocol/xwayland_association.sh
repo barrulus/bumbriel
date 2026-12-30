@@ -117,7 +117,8 @@ delayed_case() {
   # Each unique initial buffer size identifies an applied wl_surface buffer
   # while the X11 association is still withheld. Polling the actual import
   # avoids assuming a fixed delay is sufficient on a loaded machine.
-  wait_line "$UMBRIEL_LOG" "Created GL FBO for buffer ${width}x${height}$" 'first buffer before association'
+  # Software Xwayland sends shared memory, which uploads directly without a DMA-BUF framebuffer.
+  wait_line "$UMBRIEL_LOG" "(Created GL FBO|Uploaded pixels) for buffer ${width}x${height}$" 'first buffer before association'
   expect_state "$name" before_association "map_state=2 listed=false stacked=$stacked"
   expect_view "$name" 0
   before=$(grep -c "mapping buffered X11 window=$window on association" "$UMBRIEL_LOG" || true)

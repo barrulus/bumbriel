@@ -6,3 +6,10 @@ pre-commit:
     - name: docs-format
       glob: "*.{md,mdx}"
       run: cd "$(git rev-parse --show-toplevel)" && just format-docs && git update-index --again
+
+pre-push:
+  jobs:
+    # A script job: lefthook skips pre-push run jobs when HEAD matches @{push}, scripts always run.
+    - name: pre-push gate
+      script: gate.sh
+      runner: bash

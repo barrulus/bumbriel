@@ -1,0 +1,108 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CCACHE_MAXSIZE: 500M
+  LIBGL_ALWAYS_SOFTWARE: '1'
+
+jobs:
+  quality:
+    name: Quality
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@13d8dd58da0234aa297dedd986986ccb8e7f3e24 # v31
+      - uses: nix-community/cache-nix-action@7df957e333c1e5da7721f60227dbba6d06080569 # v7
+        with:
+          primary-key: nix-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('flake.lock', 'nix/*.nix') }}
+      - name: Formatting and workflow validation
+        run: nix develop --command bash tools/ci/format.sh
+
+  test:
+    name: Build and regression tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@13d8dd58da0234aa297dedd986986ccb8e7f3e24 # v31
+      - uses: nix-community/cache-nix-action@7df957e333c1e5da7721f60227dbba6d06080569 # v7
+        with:
+          primary-key: nix-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('flake.lock', 'nix/*.nix') }}
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ccache
+          key: ccache-${{ runner.arch }}-${{ github.job }}-${{ hashFiles('flake.lock') }}-${{ github.sha }}
+          restore-keys: ccache-${{ runner.arch }}-${{ github.job }}-${{ hashFiles('flake.lock') }}-
+      - name: Allow software-renderer buffer allocation
+        # Only the ephemeral hosted runner is changed; tests still run unprivileged.
+        run: |
+          test -c /dev/udmabuf || sudo modprobe udmabuf
+          sudo chown "$(id -u):$(id -g)" /dev/udmabuf
+          test -r /dev/udmabuf && test -w /dev/udmabuf
+      - name: Build, unit tests, and headless regressions
+        run: nix develop --command bash tools/ci/check.sh
+      - name: Summarize results and collect diagnostics
+        if: always()
+        run: bash tools/ci/report.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: test-diagnostics
+          path: |
+            ci-results/
+            build-debug/meson-logs/
+          retention-days: 7
+
+  package:
+    name: Nix package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@13d8dd58da0234aa297dedd986986ccb8e7f3e24 # v31
+      - uses: nix-community/cache-nix-action@7df957e333c1e5da7721f60227dbba6d06080569 # v7
+        with:
+          primary-key: nix-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('flake.lock', 'nix/*.nix') }}
+      - name: Configure Cachix
+        uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
+        with:
+          name: bumbriel
+          authToken: '${{ secrets.CACHIX_TOKEN }}'
+          # Push explicitly below, including outputs restored from the Actions cache.
+          skipPush: true
+      - name: Build release package
+        run: nix build .#default --no-link --print-build-logs --print-out-paths > "$RUNNER_TEMP/umbriel-store-paths"
+      - name: Publish release package to Cachix
+        env:
+          CACHIX_AUTH_TOKEN: ${{ secrets.CACHIX_TOKEN }}
+        run: cachix push bumbriel < "$RUNNER_TEMP/umbriel-store-paths"
+
+  required:
+    name: Required
+    if: always()
+    needs: [quality, test, package]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Require every check to pass
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: jq -e 'all(.[]; .result == "success")' <<< "$RESULTS"

@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# harness: requires=drm
 # A client that unmaps an explicitly synchronized surface with a NULL buffer gets the release point of its last buffer
 # signalled, whether it keeps the xdg role or destroys it first the way Chromium hides a window for a tab drag.
 # Chromium waits for that release before it draws again, so a pending point leaves its re-shown window unmapped.

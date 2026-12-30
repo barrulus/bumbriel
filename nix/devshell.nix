@@ -17,6 +17,9 @@ pkgs.mkShell {
     bashInteractive
     just
     lefthook
+    actionlint
+    shellcheck
+    ccache
     meson
     ninja
     pkg-config
@@ -26,6 +29,7 @@ pkgs.mkShell {
     llvmPackages_22.clang-tools
     llvmPackages_22.libclang
     gnugrep
+    ripgrep
     gnused
     findutils
     gdb
@@ -33,12 +37,17 @@ pkgs.mkShell {
     jq
     foot
     python3
-	nodejs
+    nodejs
     imagemagick
     procps
+    util-linux # setsid for the harness.
     xwayland
     wl-clipboard
   ];
+
+  # CI must find the locked Mesa driver on non-NixOS runners as well. The CI
+  # entry point opts into it; ordinary development keeps the host GPU drivers.
+  UMBRIEL_CI_EGL_VENDOR = "${pkgs.mesa}/share/glvnd/egl_vendor.d/50_mesa.json";
 
   shellHook = ''
     echo " Umbriel dev-shell | 'just --list' to see available tasks"
