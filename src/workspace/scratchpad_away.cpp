@@ -11,13 +11,14 @@
 
 namespace umbriel {
 
-  void ScratchpadAway::remember(std::string_view pad, const DesktopOutput& home, const std::vector<View*>& windows) {
+  void ScratchpadAway::remember(
+      std::string_view pad, const DesktopOutput& home, const wlr_box& area, const std::vector<View*>& windows
+  ) {
     if (home.wlr()->name == nullptr || !homeOf(pad).empty()) {
       return;
     }
     Home& saved = m_homes[std::string(pad)];
     saved.output = home.wlr()->name;
-    const wlr_box area = home.layoutBox();
     if (area.width <= 0 || area.height <= 0) {
       return;
     }
@@ -35,7 +36,7 @@ namespace umbriel {
     return home != m_homes.end() ? std::string_view(home->second.output) : std::string_view{};
   }
 
-  std::vector<View*> ScratchpadAway::settle(std::string_view pad, const DesktopOutput& home) {
+  std::vector<View*> ScratchpadAway::settle(std::string_view pad, const wlr_box& area) {
     std::vector<View*> moved;
     const auto saved = m_homes.find(pad);
     if (saved == m_homes.end()) {
@@ -43,7 +44,6 @@ namespace umbriel {
     }
     const std::vector<Position> positions = std::move(saved->second.positions);
     m_homes.erase(saved);
-    const wlr_box area = home.layoutBox();
     if (area.width <= 0 || area.height <= 0) {
       return moved;
     }
@@ -56,7 +56,7 @@ namespace umbriel {
           || view.placement().tiled()) {
         continue;
       }
-      view.floatingGeometry().restoreOutputPosition({position.x, position.y}, home);
+      view.floatingGeometry().restorePosition({position.x, position.y}, area, area);
       moved.push_back(&view);
     }
     return moved;

@@ -859,7 +859,9 @@ namespace umbriel {
         continue;
       }
       if (from != nullptr) {
-        m_away.remember(name, *from, m_roster.windows(name));
+        m_away.remember(
+            name, *from, pad.usableArea.value_or(usableAreaOf(m_context.scene.outputs, from)), m_roster.windows(name)
+        );
       }
       movePad(pad, to, PadMove::Displaced);
     }
@@ -930,7 +932,7 @@ namespace umbriel {
         restored += m_roster.windows(name).size();
       }
       if (home != nullptr) {
-        for (View* view : m_away.settle(name, *home)) {
+        for (View* view : m_away.settle(name, pad.usableArea.value_or(usableAreaOf(m_context.scene.outputs, home)))) {
           if (pad.visible && pad.workspace != nullptr) {
             pad.workspace->projection().sync(view);
           }

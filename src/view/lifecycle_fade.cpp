@@ -364,6 +364,16 @@ namespace umbriel {
   }
 
   void LifecycleFade::open() {
+    if (m_view.inScratchpad()) {
+      const auto& scratchpad = config().animation.scratchpad;
+      if (config().animation.enabled && scratchpad.enabled) {
+        m_view.opacity().setFadeAlpha(0.0F);
+        animateTo(1.0F, scratchpad.durationMs, scratchpad.curve);
+      } else {
+        show();
+      }
+      return;
+    }
     const auto [open, animates] = resolveOpening();
     const Workspace* workspace = m_view.ownWorkspace();
     const bool fullscreen = m_view.role().scheduledFullscreen();

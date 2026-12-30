@@ -395,7 +395,11 @@ namespace umbriel {
   }
 
   void FloatingGeometry::restoreOutputPosition(const std::array<double, 2>& position, const DesktopOutput& output) {
-    const wlr_box box = output.layoutBox();
+    restorePosition(position, output.layoutBox(), output.usableArea());
+  }
+
+  void
+  FloatingGeometry::restorePosition(const std::array<double, 2>& position, const wlr_box& box, const wlr_box& usable) {
     if (box.width <= 0 || box.height <= 0) {
       return;
     }
@@ -404,9 +408,9 @@ namespace umbriel {
         .x = box.x + static_cast<int>(std::lround(position[0] * box.width)),
         .y = box.y + static_cast<int>(std::lround(position[1] * box.height)),
     };
-    // The fractions are proportional to the output box; on another size of output the result can resolve outside the
+    // The fractions are proportional to the saved area; on another size of output the result can resolve outside the
     // grabbable margin, so the placement is clamped like any other restore.
-    const FloatingPoint origin = grabbableOrigin(saved, output.usableArea());
+    const FloatingPoint origin = grabbableOrigin(saved, usable);
     m_view.motion().setPosition(origin.x, origin.y);
   }
 

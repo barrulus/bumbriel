@@ -93,6 +93,7 @@ namespace umbriel {
     std::array<double, 2> outputPosition(const wlr_box& box) const;
     // Back to such a place on `output` at once, kept within reach there.
     void restoreOutputPosition(const std::array<double, 2>& position, const DesktopOutput& output);
+    void restorePosition(const std::array<double, 2>& position, const wlr_box& box, const wlr_box& usable);
     // Center the floating window on its output's usable area. False when not floating.
     bool center();
     // Place the floating window at an anchored position in its output's usable area. False when not floating.
