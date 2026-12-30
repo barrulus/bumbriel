@@ -127,6 +127,13 @@ namespace umbriel {
     if (std::ranges::is_sorted(m_cards, {}, rank)) {
       return;
     }
+    if (!m_carouselRows.empty()) {
+      std::ranges::stable_sort(m_cards, {}, rank);
+      for (const auto& card : m_cards) {
+        wlr_scene_node_raise_to_top(card->node());
+      }
+      return;
+    }
     // A dragged card sits in the overview root. The others restack upward from the lowest one's slot, so nodes kept
     // below the cards stay below them.
     const auto stacked = [parent](const std::unique_ptr<OverviewCard>& card) { return card->node()->parent == parent; };
@@ -192,17 +199,21 @@ namespace umbriel {
     }
   }
 
-  bool OutputPresentation::animateTo(double row, double velocity, uint64_t nowMsec) {
+  bool OutputPresentation::animateTo(double row, double velocity, uint64_t nowMsec, bool carouselClosing) {
     const auto& animation = config().animation;
     const auto& overview = animation.overview;
     if (!animation.enabled || !overview.enabled) {
       m_scroll.snap(row);
       return false;
     }
-    if (overview.workspaceCurve.easing == Easing::Spring) {
-      m_scroll.settleSpring(row, overview.workspaceCurve.spring, velocity);
+    auto curve = carouselClosing ? overview.curve : overview.workspaceCurve;
+    if (carouselClosing && curve.easing == Easing::Spring) {
+      curve.easing = Easing::EaseInOutCubic;
+    }
+    if (curve.easing == Easing::Spring) {
+      m_scroll.settleSpring(row, curve.spring, velocity);
     } else {
-      m_scroll.retarget(row, overview.durationMs, overview.workspaceCurve);
+      m_scroll.retarget(row, overview.durationMs, curve);
     }
     m_scroll.seedStartMsec(static_cast<double>(nowMsec));
     return true;
@@ -214,6 +225,12 @@ namespace umbriel {
     }
     if (m_scroll.animating() && m_scroll.curve().easing == Easing::Spring) {
       if (const auto metrics = this->metrics(zoom.scale())) {
+        if (zoom.carousel()) {
+          static_cast<void>(m_scroll.finishSpringTail(
+              8.0 * std::max(metrics->outputBox.width, metrics->outputBox.height) * metrics->outputScale
+          ));
+          return true;
+        }
         finishScrollSpringTail(*metrics, zoom.motion().animating());
       }
     }

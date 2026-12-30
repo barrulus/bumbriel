@@ -1302,6 +1302,7 @@ core_sources = files(
   'src/overview/window_mirror.cpp',
   'src/overview/surface_mirror.cpp',
   'src/overview/spread.cpp',
+  'src/overview/carousel.cpp',
   'src/workspace/column_extents.cpp',
   'src/workspace/displaced_home.cpp',
   'src/workspace/drop_target.cpp',

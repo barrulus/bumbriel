@@ -7,6 +7,7 @@
 #include "overview/spread.h"
 #include "overview/stage.h"
 #include "overview/zoom.h"
+#include "view/view.h"
 #include "wlr.h"
 #include "workspace/workspace.h"
 #include "workspace/workspace_group.h"
@@ -21,6 +22,20 @@ namespace umbriel {
     // rendering; a spread card carries its own.
     template <typename Match>
     OverviewCard* topmostCard(const OverviewStage& stage, double lx, double ly, Match&& match) {
+      if (stage.zoom().carousel()) {
+        for (const auto& output : stage.outputs()) {
+          double x = lx, y = ly;
+          if (Workspace* workspace = output->carouselPoint(x, y)) {
+            for (const auto& card : std::views::reverse(output->cards())) {
+              if (card->view().workspace() == workspace && match(*card, true, x, y)) {
+                return card.get();
+              }
+            }
+            return nullptr;
+          }
+        }
+        return nullptr;
+      }
       for (const auto& output : std::views::reverse(stage.outputs())) {
         const auto metrics = output->metrics(stage.zoom().scale());
         if (!metrics) {
@@ -28,7 +43,7 @@ namespace umbriel {
         }
         const bool onOutput = stage.spread() != nullptr || boxContains(metrics->outputBox, lx, ly);
         for (const auto& card : std::views::reverse(output->cards())) {
-          if (match(*card, onOutput)) {
+          if (match(*card, onOutput, lx, ly)) {
             return card.get();
           }
         }
@@ -93,15 +108,15 @@ namespace umbriel {
 
   OverviewCard* cardAt(const OverviewStage& stage, double lx, double ly) {
     const Spread* spread = stage.spread();
-    return topmostCard(stage, lx, ly, [&](const OverviewCard& card, bool onOutput) {
+    return topmostCard(stage, lx, ly, [&](const OverviewCard& card, bool onOutput, double x, double y) {
       // A held card is reparented to the unclipped root and hits everywhere.
-      return (onOutput || card.held()) && (spread == nullptr || spread->includes(card)) && card.contains(lx, ly);
+      return (onOutput || card.held()) && (spread == nullptr || spread->includes(card)) && card.contains(x, y);
     });
   }
 
   OverviewCard* closeButtonAt(const OverviewStage& stage, double lx, double ly) {
-    return topmostCard(stage, lx, ly, [&](const OverviewCard& card, bool onOutput) {
-      return onOutput && card.closesAt(lx, ly);
+    return topmostCard(stage, lx, ly, [&](const OverviewCard& card, bool onOutput, double x, double y) {
+      return onOutput && card.closesAt(x, y);
     });
   }
 

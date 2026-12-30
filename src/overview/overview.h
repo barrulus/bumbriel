@@ -1,5 +1,4 @@
 #pragma once
-
 #include "core/animatable.h"
 #include "core/session_context.h"
 #include "focus/desktop.h"
@@ -17,6 +16,7 @@
 #include "overview/zoom.h"
 
 #include <cstdint>
+#include <wayland-server-core.h>
 
 struct wlr_pointer;
 
@@ -50,6 +50,10 @@ namespace umbriel {
     // Open and not already zooming back in: pointer/keyboard edits still apply. The IPC `overview` event reports this
     // as `open`, so clients drop overview-scoped surfaces while the windows are still hidden.
     bool interactive() const { return m_zoom.open() || switching(); }
+    bool carousel() const { return m_zoom.carousel(); }
+    void watchCarouselPointer(wlr_pointer* pointer, uint32_t button);
+    void zoomCarousel(double delta, double lx, double ly);
+    void refreshColors();
     bool spread() const { return m_stage.spread() != nullptr; }
     bool switching() const { return m_switcher.isOpen(); }
     // The modal switcher blocks panels even between clicks. Only a pending press blocks a local selector.
@@ -154,6 +158,22 @@ namespace umbriel {
     bool finishKey(const OverviewKeyResult& result);
     bool handleModeKey(uint32_t keysym);
     bool handleArrow(int sign, bool horizontal, KeybindAction action);
+
+    void handleCarouselButton(uint32_t button, bool pressed, double lx, double ly);
+    void handleCarouselMotion(double lx, double ly);
+    static void onCarouselDeviceDestroyed(wl_listener* listener, void* data);
+    void clearCarouselPress();
+    uint32_t m_carouselPressButton = 0;
+    DesktopOutput* m_carouselDragOutput = nullptr;
+    bool m_carouselDragging = false;
+    wlr_pointer* m_carouselPointer = nullptr;
+    wl_listener m_carouselDeviceDestroy{};
+    double m_carouselDragRow = 0;
+    double m_carouselDragElevation = 0;
+    std::array<double, 2> m_carouselDragPan{};
+    double m_pressX = 0, m_pressY = 0;
+    View* m_pressView = nullptr;
+    Workspace* m_pressWorkspace = nullptr;
 
     SessionContext m_session;
     Desktop m_desktop;

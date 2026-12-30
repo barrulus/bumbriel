@@ -108,7 +108,7 @@ if [[ $bordered == "$changed" ]]; then
   exit 1
 fi
 if ! tail -n 20 "$UMBRIEL_LOG" \
-  | grep -q "config reloaded (sections: appearance; effects: workspace layout, view chrome)"; then
+  | grep -q "config reloaded (sections: appearance; effects: workspace layout, view chrome, overview presentation)"; then
   echo "a border width change was not reported as an appearance change:"
   tail -n 5 "$UMBRIEL_LOG" | sed "s/^/    /"
   exit 1

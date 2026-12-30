@@ -30,6 +30,13 @@ namespace umbriel {
     bool closeButtons = true;
     // Favorite badge keys in preference order, one ASCII character each.
     std::string shortcutKeys = "1234567890";
+    struct Carousel {
+      bool enabled = false;
+      double scale = 0.65;
+      double maxElevation = 85;
+      bool backdrop = true;
+      bool operator==(const Carousel&) const = default;
+    } carousel;
     // Enable right-button drag navigation in the overview.
     bool rightButtonPan = false;
     struct Spread {

@@ -31,7 +31,7 @@ namespace umbriel {
     double level() const { return std::clamp(m_progress, 0.0, 1.0); }
     double target() const { return m_target; }
     // Preview scale for the current progress.
-    double scale() const { return 1.0 - m_progress * (1.0 - settled()); }
+    double scale() const { return m_carousel ? 1.0 : 1.0 - m_progress * (1.0 - settled()); }
     // How much of the desktop's own chrome (window shadows, pinned windows) shows: 1 at rest on the desktop, fading to
     // 0 over the first stretch of the open, so a close brings it back while the zoom is still settling.
     float desktopChromeAlpha() const;
@@ -41,7 +41,8 @@ namespace umbriel {
     bool springing() const { return m_motion.animating() && m_motion.curve().easing == Easing::Spring; }
 
     // Opens at the desktop end, at rest.
-    void begin();
+    void begin(bool carousel);
+    bool carousel() const { return m_carousel; }
     void setClosing(bool closing) { m_phase = closing ? Phase::Closing : Phase::Open; }
     void reset();
     // Holds the progress where a swipe has it.
@@ -55,6 +56,7 @@ namespace umbriel {
     void finishSpringTail(double pixelsPerUnit);
 
   private:
+    bool m_carousel = false;
     Phase m_phase = Phase::Closed;
     double m_progress = 0;
     double m_target = 0;

@@ -7241,4 +7241,24 @@ UMBRIEL_TEST(titleBarActionDefaultsAndOverrides) {
   CHECK_EQ(scratchpadArg->name, "term");
 }
 
+UMBRIEL_TEST(overviewCarouselConfigurationLoadsIndependently) {
+  const TempConfig file;
+  ConfigStore& store = umbriel::configStore();
+  store.setRootPath(file.path(), true);
+  file.write(R"(
+[overview.carousel]
+enabled = true
+scale = 0.7
+max_elevation = 85
+backdrop = false
+)");
+  CHECK(store.reload().success);
+  const auto& carousel = store.config().overview.carousel;
+  CHECK(carousel.enabled);
+  CHECK_EQ(carousel.scale, 0.7);
+  CHECK_EQ(carousel.maxElevation, 85);
+  CHECK(!carousel.backdrop);
+  CHECK_EQ(store.config().overview.zoom, 0.5);
+}
+
 int main() { return RUN_TESTS(); }

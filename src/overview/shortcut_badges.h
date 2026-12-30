@@ -46,7 +46,7 @@ namespace umbriel {
     // The cards that get a label, best labels first: by workspace row from the active one outward, then in reading
     // order along the scrolling axis.
     std::vector<OverviewCard*> readingOrder() const;
-    static void appendInReadingOrder(const OutputPresentation& output, std::vector<OverviewCard*>& order);
+    void appendInReadingOrder(const OutputPresentation& output, std::vector<OverviewCard*>& order) const;
     Assignment* assignmentFor(const View* view);
     void assign(std::span<OverviewCard* const> cards);
     void setLabel(OverviewCard& card, std::string label) const;

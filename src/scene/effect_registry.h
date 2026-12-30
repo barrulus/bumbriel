@@ -94,6 +94,8 @@ namespace umbriel {
     // The drag slot's built-in deformation program, compiled by prepare() for the current renderer. Null while
     // animations are off, while neither windows_drag nor windows_resize enables physics, or when it failed to compile.
     fx_effect_shader* deformationShader() const;
+    fx_effect_shader* carouselShader() const { return m_carousel.get(); }
+    fx_effect_shader* carouselBackdropShader() const { return m_carouselBackdrop.get(); }
     fx_effect_shader* curvatureShader() const { return m_curvature.get(); }
     // The resize slot's built-in crossfade program, compiled by prepare() for the current renderer. Null while
     // animations are off, while neither [animation] nor a rule enables windows_resize, or when it failed to compile.
@@ -191,6 +193,9 @@ namespace umbriel {
     std::shared_ptr<fx_effect_shader> m_builtinFade;
     std::shared_ptr<fx_effect_shader> m_curvature;
     bool m_curvatureCompiled = false;
+    std::shared_ptr<fx_effect_shader> m_carousel;
+    std::shared_ptr<fx_effect_shader> m_carouselBackdrop;
+    bool m_carouselCompiled = false;
     std::shared_ptr<fx_effect_shader> m_deformation; // null once compilation failed
     std::shared_ptr<fx_effect_shader> m_resizeCrossfade;
     std::shared_ptr<fx_effect_shader> m_minimizeTaper;

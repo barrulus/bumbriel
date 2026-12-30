@@ -141,7 +141,7 @@ namespace umbriel {
     m_hooks.pointer.dropWheelTravel();
     m_hidden.hidePads();
 
-    m_zoom.begin();
+    m_zoom.begin(!spread && config().overview.carousel.enabled && m_context.scene.effects.carouselShader() != nullptr);
     m_pendingFocus = nullptr;
     m_pointerOutput = preferred;
     if (Spread* mode = m_stage.spread()) {
@@ -269,6 +269,10 @@ namespace umbriel {
     m_stage.hoverClose(nullptr);
     m_pendingFocus = focus;
     m_pendingCursorWarp = warpCursor && config().input.cursor.followsFocus && focus != nullptr;
+    clearCarouselPress();
+    if (carousel()) {
+      m_zoom.setClosing(true);
+    }
     for (const auto& output : m_stage.outputs()) {
       const WorkspaceGroup* group = output->group();
       if (group != nullptr && group->active() != nullptr) {
@@ -359,7 +363,9 @@ namespace umbriel {
       );
     }
     const bool reflowing = mode != nullptr && mode->animating();
-    if (zoomTicked && !m_zoom.motion().animating()) {
+    if (!m_zoom.motion().animating()
+        && (zoomTicked || (carousel() && m_zoom.closing() && rowsTicked))
+        && !(carousel() && m_zoom.closing() && rowsMoving)) {
       finishZoom();
     }
     return m_zoom.motion().animating() || reflowing || rowsMoving;
@@ -381,7 +387,8 @@ namespace umbriel {
     // The real trees stay hidden until teardown, so a workspace switch during the close runs as the row scroll. The
     // close still ends with the zoom, so binds keep their timing; a row still travelling hands its offset and velocity
     // to the real slide. beginClose retargets each row to the active workspace, so a row resting there is not carried.
-    const std::vector<HiddenDesktop::Slide> slides = HiddenDesktop::travelling(m_stage.outputs());
+    const std::vector<HiddenDesktop::Slide> slides =
+        carousel() ? std::vector<HiddenDesktop::Slide>{} : HiddenDesktop::travelling(m_stage.outputs());
     teardown();
     m_hidden.resume(slides);
     restoreFocus(focus);
@@ -407,6 +414,7 @@ namespace umbriel {
   }
 
   void Overview::teardown() {
+    clearCarouselPress();
     m_search.reset();
     m_drag.reset();
     m_hooks.pointer.dropWheelTravel();
@@ -574,6 +582,9 @@ namespace umbriel {
   }
 
   void Overview::onViewUnmapped(View* view, bool animateClose) {
+    if (view == m_pressView) {
+      clearCarouselPress();
+    }
     if (switching()) {
       m_switcher.refresh(view);
       return;
@@ -590,7 +601,7 @@ namespace umbriel {
     if (m_drag.carries(view)) {
       m_drag.abandon(/*closing=*/true);
     }
-    if (animateClose && !spread()) {
+    if (animateClose && !spread() && !carousel()) {
       m_stage.snapshotCard(*view);
     }
     m_stage.dropCard(*view);
@@ -683,6 +694,9 @@ namespace umbriel {
   }
 
   void Overview::onWorkspaceInventoryChanged(WorkspaceGroup* group) {
+    if (group->output() == m_carouselDragOutput) {
+      clearCarouselPress();
+    }
     if (!m_zoom.active()) {
       return;
     }
@@ -713,7 +727,30 @@ namespace umbriel {
     m_stage.layout();
   }
 
-  void Overview::refreshEffectBindings() { m_stage.syncEffects(); }
+  void Overview::refreshColors() {
+    if (m_zoom.active()) {
+      for (const auto& output : m_stage.outputs()) {
+        for (const auto& card : output->cards()) {
+          card->badge().render(m_stage.drawnOn(*card));
+        }
+      }
+      m_stage.layout();
+    }
+    if (switching()) {
+      m_switcher.refresh();
+    }
+  }
+
+  void Overview::refreshEffectBindings() {
+    if (carousel()) {
+      if (m_context.scene.effects.carouselShader() == nullptr) {
+        forceClose();
+        return;
+      }
+      m_stage.layout();
+    }
+    m_stage.syncEffects();
+  }
 
   void Overview::onViewPresentationChanged(View* view) {
     if (switching()) {
@@ -731,6 +768,9 @@ namespace umbriel {
   }
 
   void Overview::onOutputRemoved(DesktopOutput* output) {
+    if (output == m_carouselDragOutput) {
+      clearCarouselPress();
+    }
     if (switching()) {
       m_switcher.cancel();
       return;
@@ -766,19 +806,20 @@ namespace umbriel {
   // -: pointer
 
   bool Overview::dragging() const {
-    return m_drag.active() || m_pointer.panning() || (spread() && m_stage.spread()->dragging());
+    return m_carouselDragging || m_drag.active() || m_pointer.panning() || (spread() && m_stage.spread()->dragging());
   }
 
   bool Overview::hasPointerPress() const {
     // Presses consumed by the overview never reach the seat, including those below the drag threshold.
     return dragging()
+        || m_carouselPressButton != 0
         || m_pointer.pressed()
         || m_stage.pressedClose() != nullptr
         || (spread() && m_stage.spread()->pressed());
   }
 
   const char* Overview::desiredCursor() const {
-    if (m_drag.active() || m_pointer.panned() || (spread() && m_stage.spread()->dragging())) {
+    if (m_carouselDragging || m_drag.active() || m_pointer.panned() || (spread() && m_stage.spread()->dragging())) {
       return "grabbing";
     }
     return m_stage.hoveredClose() != nullptr || m_switcher.hovering() ? "pointer" : nullptr;
@@ -794,6 +835,10 @@ namespace umbriel {
     }
     if (!m_zoom.open()) {
       return; // Swallow everything while zooming back in.
+    }
+    if (carousel()) {
+      handleCarouselButton(button, pressed, lx, ly);
+      return;
     }
     Spread* mode = m_stage.spread();
     const std::optional<OverviewLanding> landing = mode != nullptr
@@ -826,6 +871,12 @@ namespace umbriel {
       activateLiveTarget();
       m_stage.layout();
     }
+    if (carousel()) {
+      if (positionChanged) {
+        handleCarouselMotion(lx, ly);
+      }
+      return;
+    }
     m_pointer.motion(lx, ly, timeMsec);
   }
 
@@ -848,7 +899,7 @@ namespace umbriel {
   }
 
   Workspace* Overview::pointerScrollWorkspace(double lx, double ly) const {
-    if (spread() || !m_zoom.open()) {
+    if (spread() || carousel() || !m_zoom.open()) {
       return nullptr;
     }
     const auto hit = rowAt(m_stage, lx, ly, RowReach::Strip);
@@ -914,6 +965,11 @@ namespace umbriel {
     }
     if (mods != 0) {
       return false;
+    }
+    if (carousel()
+        && (keysym == XKB_KEY_Left || keysym == XKB_KEY_Right || keysym == XKB_KEY_Up || keysym == XKB_KEY_Down)) {
+      m_navigation.selectRelative(keysym == XKB_KEY_Left || keysym == XKB_KEY_Up ? -1 : 1, nullptr);
+      return true;
     }
     if (spread()) {
       return handleModeKey(keysym);

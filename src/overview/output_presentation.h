@@ -1,7 +1,7 @@
 #pragma once
-
 #include "core/animated_value.h"
 #include "core/close_snapshot_id.h"
+#include "overview/carousel_geometry.h"
 #include "overview/desktop_mirrors.h"
 #include "overview/preview_context.h"
 #include "overview/preview_metrics.h"
@@ -23,6 +23,7 @@ namespace umbriel {
   class OverviewCard;
   class OverviewZoom;
   class View;
+  class Workspace;
   class WorkspaceBackground;
   class WorkspaceGroup;
   class WorkspaceInventory;
@@ -65,7 +66,7 @@ namespace umbriel {
     const AnimatedValue& scroll() const { return m_scroll; }
     void scrollTo(double row) { m_scroll.snap(row); }
     // Starts at `velocity` in rows per second. Returns false when animations are off and the row was taken at once.
-    bool animateTo(double row, double velocity, uint64_t nowMsec);
+    bool animateTo(double row, double velocity, uint64_t nowMsec, bool carouselClosing);
     // Returns whether the scroll moved. A zoom in flight owns the preview edges, so its spring keeps running then.
     bool tickScroll(double nowMsec, const OverviewZoom& zoom);
 
@@ -77,6 +78,11 @@ namespace umbriel {
 
     // The backdrop, and the wallpaper copies the backgrounds show.
     void layoutBackdrop(const PreviewMetrics& metrics, const OverviewZoom& zoom);
+    void layoutCarousel(const PreviewMetrics& metrics, double progress);
+    Workspace* carouselPoint(double& lx, double& ly) const;
+    double carouselZoom = 1;
+    double carouselElevation = 0;
+    std::array<double, 2> carouselPan{};
     void layoutRows(const PreviewMetrics& metrics, double level);
     // Shows only the active workspace's background, covering `inset`.
     void layoutInset(const PreviewMetrics& metrics, const wlr_fbox& inset, double level);
@@ -98,6 +104,15 @@ namespace umbriel {
     DesktopMirrors m_desktop;
     std::vector<std::unique_ptr<WorkspaceBackground>> m_rows;
     std::vector<std::unique_ptr<OverviewCard>> m_cards;
+    struct CarouselRow {
+      wlr_scene_tree* tree = nullptr;
+      wlr_scene_tree* content = nullptr;
+      wlr_scene_rect* projectionBounds = nullptr;
+      wlr_box sourceBox{};
+      CarouselFace face;
+    };
+    std::vector<CarouselRow> m_carouselRows;
+    std::vector<size_t> m_carouselOrder;
     AnimatedValue m_scroll;
     size_t m_activeRow = 0;
     std::vector<CloseSnapshotId> m_closeSnapshots;

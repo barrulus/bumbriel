@@ -304,6 +304,13 @@ namespace umbriel {
       using registry::real;
       using O = OverviewConfig;
       using S = O::Spread;
+      using C = O::Carousel;
+      static const registry::Fields<C> carousel{
+          boolean("enabled", &C::enabled),
+          real("scale", 0.1, 0.9, &C::scale),
+          real("max_elevation", 0.0, 85.0, &C::maxElevation),
+          boolean("backdrop", &C::backdrop),
+      };
       static const registry::Fields<S> spread{
           boolean("all_workspaces", &S::allWorkspaces),   boolean("all_outputs", &S::allOutputs),
           boolean("workspace_strip", &S::workspaceStrip), real("strip_size", 0.25, 4.0, &S::stripSize),
@@ -324,6 +331,7 @@ namespace umbriel {
       };
       static const registry::Fields<O> fields{
           registry::table("spread", &O::spread, spread),
+          registry::table("carousel", &O::carousel, carousel),
           registry::table("switcher", &O::switcher, switcher),
           real("zoom", 0.1, 0.75, &O::zoom),
           real("scroll_factor_horizontal", 0.1, 10.0, &O::scrollFactorHorizontal),

@@ -30,6 +30,7 @@ namespace umbriel {
       // Crops an output-spanning copy to cover the box and round with it, instead of scaling it to the box. The whole
       // backdrop then moves as one, taking what hangs under tree() along.
       bool cover = false;
+      bool carousel = false;
       double shadowScale = 1.0;
       float wallpaperOpacity = 1.0F;
     };

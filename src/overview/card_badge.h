@@ -32,9 +32,10 @@ namespace umbriel {
     void setTyped(std::optional<size_t> count, const DesktopOutput& output);
     void layout(const CardLayout& layout, const CardFrame& frame);
 
-  private:
+    // Repaint a palette change without replacing the shortcut or its typed prefix.
     void render(const DesktopOutput& output);
 
+  private:
     wlr_scene_tree* m_parent = nullptr;
     wlr_scene_tree* m_tree = nullptr;
     wlr_scene_rect* m_rect = nullptr;

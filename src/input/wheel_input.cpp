@@ -138,9 +138,10 @@ namespace umbriel {
     const bool shiftWheel = effective == WLR_MODIFIER_SHIFT && !finger;
     // Shift maps vertical wheel travel onto the horizontal axis. The switcher owns scrolling even with Alt held.
     Overview& overview = m_targets.desktop.overview;
+    const bool zoom = overview.carousel() && effective == WLR_MODIFIER_CTRL;
     const bool unbound = overview.switching()
         || effective == 0
-        || (shiftWheel && !m_path.bindings.bindsWheel(step.direction, step.modifiers));
+        || ((shiftWheel || zoom) && !m_path.bindings.bindsWheel(step.direction, step.modifiers));
     if (!overview.active() || !unbound) {
       return false;
     }
@@ -150,6 +151,13 @@ namespace umbriel {
       return false;
     }
     if (!overview.interactive()) {
+      return true;
+    }
+    if (zoom) {
+      reset();
+      if (step.vertical) {
+        overview.zoomCarousel(step.notches, x, y);
+      }
       return true;
     }
     if (finger) {

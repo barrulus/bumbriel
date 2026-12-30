@@ -115,7 +115,7 @@ namespace umbriel {
     return order;
   }
 
-  void ShortcutBadges::appendInReadingOrder(const OutputPresentation& output, std::vector<OverviewCard*>& order) {
+  void ShortcutBadges::appendInReadingOrder(const OutputPresentation& output, std::vector<OverviewCard*>& order) const {
     const double zoom = OverviewZoom::settled();
     const auto metrics = output.metrics(zoom);
     const WorkspaceGroup* group = output.group();
@@ -126,13 +126,27 @@ namespace umbriel {
     std::vector<size_t> visible;
     visible.reserve(group->workspaceCount());
     for (size_t row = 0; row < group->workspaceCount(); ++row) {
+      if (m_stage.zoom().carousel()) {
+        if (carouselFace(
+                row, group->workspaceCount(), scroll, 1.0, config().overview.carousel.scale, output.carouselZoom,
+                output.carouselElevation
+            )
+                .visible) {
+          visible.push_back(row);
+        }
+        continue;
+      }
       const wlr_box preview = metrics->previewBox(scroll, row);
       wlr_box shown{};
       if (wlr_box_intersection(&shown, &preview, &metrics->outputBox)) {
         visible.push_back(row);
       }
     }
-    std::ranges::stable_sort(visible, {}, [scroll](size_t row) { return std::abs(static_cast<double>(row) - scroll); });
+    std::ranges::stable_sort(visible, {}, [&](size_t row) {
+      const double position =
+          m_stage.zoom().carousel() ? carouselNearest(row, scroll, group->workspaceCount()) : static_cast<double>(row);
+      return std::abs(position - scroll);
+    });
 
     struct Positioned {
       OverviewCard* card = nullptr;

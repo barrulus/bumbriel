@@ -96,6 +96,9 @@ namespace umbriel {
         m_desktop.overview.forceClose();
       }
       applyEffects(result.effects, OutputState::Configured);
+      if (result.effects.viewChrome) {
+        m_desktop.overview.refreshColors();
+      }
       applyRenderer(change);
       if (change.general) {
         m_hooks.generalChanged();

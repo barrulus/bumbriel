@@ -59,7 +59,7 @@ namespace umbriel {
   }
 
   bool FilmstripNavigation::alongRows() const {
-    return (m_travel.axis() == OverviewNavigation::Axis::Horizontal) == m_horizontalRows;
+    return m_stage.zoom().carousel() || (m_travel.axis() == OverviewNavigation::Axis::Horizontal) == m_horizontalRows;
   }
 
   void FilmstripNavigation::leave(const DesktopOutput* output) {
@@ -134,7 +134,9 @@ namespace umbriel {
     const auto last = static_cast<double>(output.group()->workspaceCount() - 1);
     // Scrolling the rows also stops any settle still running on this output; row animations elsewhere and the zoom
     // continue.
-    const double rows = GesturePhysics::rubberBand(position(), 0.0, last, GesturePhysics::kOverscrollLimit);
+    const double rows = m_stage.zoom().carousel()
+        ? position()
+        : GesturePhysics::rubberBand(position(), 0.0, last, GesturePhysics::kOverscrollLimit);
     if (m_drag.active()) {
       m_drag.scrollRows(output, rows);
     } else {
@@ -227,6 +229,12 @@ namespace umbriel {
     const auto active = static_cast<int>(group->active()->index());
     const auto last = static_cast<double>(group->workspaceCount() - 1);
     const double projected = m_start + m_travel.projectedPosition() * m_scale;
+    if (m_stage.zoom().carousel()) {
+      const double target = cancelled ? active : std::round(projected);
+      group->select(group->workspaceAt(static_cast<size_t>(carouselIndex(target, group->workspaceCount()))));
+      m_stage.moveRows(*presentation, target, cancelled ? 0.0 : m_travel.velocity() * m_scale);
+      return;
+    }
     const int target = cancelled ? active : GesturePhysics::stepTarget(projected, 0, static_cast<int>(last));
     // Rubber-banded travel moves the filmstrip slower than the fingers, so the release carries the visible speed.
     const double velocity = cancelled ? 0.0
@@ -420,6 +428,11 @@ namespace umbriel {
     if (group == nullptr || group->active() == nullptr) {
       return;
     }
+    if (m_stage.zoom().carousel()) {
+      const double target = presentation->scroll().target() + delta;
+      group->select(group->workspaceAt(static_cast<size_t>(carouselIndex(target, group->workspaceCount()))));
+      return;
+    }
     const int index = static_cast<int>(group->active()->index()) + delta;
     if (index >= 0 && index < static_cast<int>(group->workspaceCount())) {
       // The selection comes back as a workspace change, which animates the filmstrip onto the new row.
@@ -443,7 +456,7 @@ namespace umbriel {
     DesktopOutput* output = m_stage.scene().outputs.at(lx, ly);
     const bool horizontalRows = output != nullptr && axisOf(*output) == WorkspaceAxis::Horizontal;
     // Wheel input commits discrete targets on its physical axis, unlike continuous touchpad navigation.
-    if (vertical != horizontalRows) {
+    if (m_stage.zoom().carousel() || vertical != horizontalRows) {
       selectRelative(sign, output);
       return;
     }

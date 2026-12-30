@@ -3,6 +3,7 @@
 unit_tests = [
   ['handoff-image', ['unit/handoff_image.cpp'], []],
   ['curvature', ['unit/curvature.cpp'], [umbriel_core_dep]],
+  ['overview-carousel', ['unit/overview_carousel.cpp'], []],
   ['overview-navigation', ['unit/overview_navigation.cpp'], []],
   ['overview-spread-geometry', ['unit/overview_spread_geometry.cpp'], []],
   ['gesture-physics', ['unit/gesture_physics.cpp'], []],

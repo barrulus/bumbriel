@@ -164,7 +164,9 @@ namespace umbriel {
     const CopyPlacement copies{
         .metrics = metrics,
         .local = local,
-        .wallpaper = placement.cover
+        .wallpaper = placement.carousel ?
+            wlr_fbox{static_cast<double>(metrics.outputBox.x - full.x), static_cast<double>(metrics.outputBox.y - full.y),
+                     static_cast<double>(metrics.outputBox.width), static_cast<double>(metrics.outputBox.height)} : placement.cover
             ? spreadWallpaperCover(metrics.projection(), local, placement.box)
             : wlr_fbox{0, 0, static_cast<double>(full.width), static_cast<double>(full.height)},
         .radius = placement.radius,
@@ -208,7 +210,10 @@ namespace umbriel {
     if (m_fill == nullptr) {
       return;
     }
-    const std::array<float, 4> color = premultipliedTint(config().colors.overview.workspaceBackground, placement.level);
+    auto color = premultipliedTint(config().colors.overview.workspaceBackground, placement.level);
+    if (placement.carousel) {
+      color[3] = 1.0F;
+    }
     const bool visible = color[3] > 0.001F;
     wlr_scene_node_set_enabled(&m_fill->node, visible);
     if (!visible) {

@@ -16,12 +16,14 @@ namespace umbriel {
     return static_cast<float>(std::clamp(1.0 - m_progress / kDesktopChromeFade, 0.0, 1.0));
   }
 
-  void OverviewZoom::begin() {
+  void OverviewZoom::begin(bool carousel) {
     reset();
+    m_carousel = carousel;
     m_phase = Phase::Open;
   }
 
   void OverviewZoom::reset() {
+    m_carousel = false;
     m_phase = Phase::Closed;
     m_progress = 0;
     m_target = 0;
@@ -45,12 +47,16 @@ namespace umbriel {
       return false;
     }
     m_motion.snap(0.0);
-    if (overview.curve.easing == Easing::Spring) {
+    auto curve = overview.curve;
+    if (carousel() && closing() && curve.easing == Easing::Spring) {
+      curve.easing = Easing::EaseInOutCubic;
+    }
+    if (curve.easing == Easing::Spring) {
       // Physics mode, so the tail can end once it no longer moves a pixel. The zoom runs the span from where the
       // gesture left off to the target, so a release speed given in progress per second is that speed over this span.
       m_motion.settleSpring(1.0, overview.curve.spring, span() != 0.0 ? velocity / span() : 0.0);
     } else {
-      m_motion.retarget(1.0, overview.durationMs, overview.curve);
+      m_motion.retarget(1.0, overview.durationMs, curve);
     }
     // A gesture release hands over mid-motion. Starting the clock at the release, not at the next tick, keeps that tick
     // from repeating the last gesture frame.

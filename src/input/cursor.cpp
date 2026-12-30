@@ -452,6 +452,9 @@ namespace umbriel {
     const wlr_input_device* device = &event.pointer->base;
     if (!m_path.capture.capturesPointer()) {
       m_buttons.handle(device, event.time_msec, event.button, event.state);
+      if (event.state == WL_POINTER_BUTTON_STATE_PRESSED) {
+        m_targets.desktop.overview.watchCarouselPointer(event.pointer, event.button);
+      }
       return;
     }
     m_path.activity.noteContinued();

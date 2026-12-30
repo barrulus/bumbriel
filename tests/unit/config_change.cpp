@@ -281,7 +281,7 @@ UMBRIEL_TEST(borderColorChangesAreColorChangesThatRefreshChrome) {
   const ConfigEffects effects = ConfigEffects::between(before, after);
   CHECK(effects.viewChrome);
   CHECK(effects.internalUi);
-  CHECK(effects.overviewPresentation);
+  CHECK(!effects.invalidatesOverview());
   CHECK(!effects.workspaceLayout);
   CHECK(!effects.sceneBlur);
 }
@@ -455,11 +455,39 @@ UMBRIEL_TEST(anyColorChangeRefreshesEveryColorConsumer) {
   after.colors.textPrimary[0] -= 0.1F;
 
   const ConfigEffects effects = ConfigEffects::between(before, after);
-  CHECK_EQ(effects.summary(), std::string("view chrome, internal UI, overview presentation"));
+  CHECK(effects.viewChrome);
+  CHECK(effects.internalUi);
+  CHECK(!effects.invalidatesOverview());
   CHECK(!effects.outputState);
   CHECK(!effects.workspaceLayout);
   CHECK(!effects.sceneBlur);
   CHECK(!effects.input);
+}
+
+UMBRIEL_TEST(windowRulePaletteReloadKeepsOverviewUnlessStructureAlsoChanges) {
+  Config before;
+  auto& rule = before.windowRules.emplace_back();
+  rule.appIdPatterns.add("^terminal$");
+  rule.borderColorFocused = before.colors.border.focused;
+  rule.titleBarText = before.colors.textPrimary;
+  Config after = before;
+  after.colors.overview.badge[0] += 0.1F;
+  after.windowRules[0].borderColorFocused->at(0) += 0.1F;
+  after.windowRules[0].titleBarText.reset();
+  after.windowRules[0].titleBarClose = after.colors.titleBar.close;
+  const auto palette = ConfigEffects::between(before, after);
+  CHECK(palette.viewChrome);
+  CHECK(!palette.invalidatesOverview());
+
+  Config resized = after;
+  resized.windowRules[0].borderWidth = 7;
+  CHECK(ConfigEffects::between(before, resized).invalidatesOverview());
+  Config rematched = after;
+  rematched.windowRules[0].matchFloating = true;
+  CHECK(ConfigEffects::between(before, rematched).invalidatesOverview());
+  Config appearance = after;
+  appearance.appearance.cornerRadius += 1;
+  CHECK(ConfigEffects::between(before, appearance).invalidatesOverview());
 }
 
 UMBRIEL_TEST(borderWidthRefreshesChromeAndWorkspaceLayout) {
@@ -885,7 +913,7 @@ UMBRIEL_TEST(tearingPolicyDoesNotReapplyOutputStateOrInvalidateOverview) {
   CHECK(ruleEffects.tearingPolicy);
   CHECK(ruleEffects.viewChrome);
   CHECK(!ruleEffects.outputState);
-  CHECK_EQ(ruleEffects.summary(), std::string("tearing policy, view chrome"));
+  CHECK(ruleEffects.invalidatesOverview());
 
   Config vetoedByRule = before;
   game.allowTearing = false;
@@ -1387,6 +1415,16 @@ UMBRIEL_TEST(titleBarActionReloadSkipsLayoutAndChrome) {
   const ConfigEffects effects = ConfigEffects::between(before, after);
   CHECK(!effects.workspaceLayout);
   CHECK(!effects.viewChrome);
+}
+
+UMBRIEL_TEST(enablingCarouselPreparesItsProgramsAndClosesTheOldOverview) {
+  const Config before;
+  Config after = before;
+  after.overview.carousel.enabled = true;
+  const auto effects = ConfigEffects::between(before, after);
+  CHECK(effects.effects);
+  CHECK(effects.overviewPresentation);
+  CHECK(effects.invalidatesOverview());
 }
 
 int main() { return RUN_TESTS(); }

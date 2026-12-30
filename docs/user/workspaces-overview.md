@@ -93,6 +93,33 @@ Set `shortcuts = false` to disable badges. A normal keybind takes precedence ove
 
 If your shell supports typing to search, an unbound letter or number starts a search. Window badges take precedence, so a digit that labels a window still selects it.
 
+### 3D carousel
+
+Use the carousel to browse live workspace faces around a 3D ring:
+
+```toml
+[overview.carousel]
+enabled = true
+scale = 0.65
+max_elevation = 85
+backdrop = true
+```
+
+Open it with the normal workspace overview action (`Mod+O` by default). The spread overview remains available separately. Set `enabled = false` to return to the flat workspace overview.
+
+- Scroll or press an unmodified arrow key to rotate between workspaces. Navigation wraps at either end, independently of `cyclic_workspaces`. Two-finger scrolling and three-finger swipes rotate continuously along either axis.
+- Left-drag to rotate horizontally and tilt vertically. Vertical dragging moves 0.4° per logical pixel, so a 200-pixel drag reaches an 80° tilt regardless of screen height. The camera stays at the angle you release it, and moving the pointer without dragging leaves it still. `max_elevation` sets the maximum tilt in degrees (0–85, default 85); zero disables tilt.
+- Right-drag to pan the camera. Drags can start on a window or the backdrop; releasing a drag does not activate a window.
+- Hold Ctrl and scroll vertically to zoom between 0.25× and 3× the resting size. Zoom, tilt, and pan reset on each entry. `scale` sets the resting face size (0.1–0.9).
+- Click a window to enter its workspace and focus it. Click face background to restore that workspace's remembered focus. Clicking outside the faces leaves the carousel open. Enter accepts the current workspace; Escape closes it.
+- Middle-click a window, or use its close button, to close it. Shortcut badges and configured window actions remain available.
+
+Each output has its own carousel and camera. A face expands to contain its workspace's windows, including columns beyond the screen's current scroll position. The ring leaves a gap between faces even when their widths match; smaller workspaces retain extra space around them. The camera fits the widest or tallest workspace; Ctrl-scroll adjusts that fitted view. Both sides of each face remain visible when exposed by rotation or tilt, with nearer faces covering those behind them.
+
+`backdrop = true` draws a static starfield behind the faces; disabling it uses the normal overview background. Wallpaper, window content, and decorations remain live. The selected workspace returns to its native size and scroll position as the overview closes. Rotation and zoom share the return timing. With a spring overview curve, the carousel return uses a smooth ease-in/ease-out over `animation.overview.duration_ms` instead; other configured overview curves are preserved.
+
+The carousel is a workspace selector. Use the flat overview to drag windows between workspaces or pan an overflowing layout strip.
+
 ### Move windows
 
 Drag a window onto another workspace preview to move it. In a dynamic workspace list, dropping into a gap creates a workspace at that position. Static workspace inventories accept drops only onto existing previews.

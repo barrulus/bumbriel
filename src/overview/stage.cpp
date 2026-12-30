@@ -309,6 +309,10 @@ namespace umbriel {
     if (!metrics) {
       return;
     }
+    if (m_zoom.carousel()) {
+      layout(committed->owner());
+      return;
+    }
     const View* target = liveTarget();
     layoutCard(*committed, *metrics, target);
     if (m_spread != nullptr) {
@@ -337,8 +341,9 @@ namespace umbriel {
     const std::optional<wlr_fbox> held = card.heldBox(z);
     // No clip: cards overhang their preview by design, and the output's overview tree clip is what keeps them off the
     // neighbouring monitor.
-    const wlr_fbox presented = held
-        ? *held
+    const wlr_fbox presented = held ? *held
+        : m_zoom.carousel()
+        ? card.view().motion().presentedBox()
         : metrics.project(card.view().motion().presentedBox(), card.owner().scroll().current(), card.row());
     return {
         // Chrome and surfaces share the same rounded local size; the tree maps that common geometry onto the
@@ -390,7 +395,7 @@ namespace umbriel {
         .controls = m_spread != nullptr ? m_spread->includes(card) && !m_spread->drags(card) : !card.held(),
         .closeHovered = view == m_hoveredClose,
         .closePressed = view == m_pressedClose || (m_spread != nullptr && m_spread->closePressedOn(card)),
-        .shadowPool = m_spread != nullptr ? nullptr : card.owner().tileShadows(),
+        .shadowPool = m_spread != nullptr || m_zoom.carousel() ? nullptr : card.owner().tileShadows(),
     });
     syncEffects(card);
   }
@@ -406,12 +411,15 @@ namespace umbriel {
       return;
     }
     output.layoutBackdrop(*metrics, m_zoom);
-    if (m_spread == nullptr) {
+    if (m_spread == nullptr && !m_zoom.carousel()) {
       output.layoutRows(*metrics, m_zoom.level());
     }
     const View* target = liveTarget();
     for (const auto& card : output.cards()) {
       layoutCard(*card, *metrics, target);
+    }
+    if (m_zoom.carousel()) {
+      output.layoutCarousel(*metrics, m_zoom.level());
     }
     if (m_spread != nullptr) {
       // After the cards: each miniature derives from where the layout put its card's surfaces.
@@ -509,6 +517,9 @@ namespace umbriel {
     }
     // Endpoint alignment can add one physical pixel of travel. Whole pixels per unit keep the spring target (1.0) on
     // the grid finishSpringTail rounds against.
+    if (m_zoom.carousel()) {
+      return std::ceil(8.0 * extent * span) + 1.0;
+    }
     return std::ceil(span * (1.0 - OverviewZoom::settled()) * extent * rowFactor) + 1.0;
   }
 
@@ -519,7 +530,10 @@ namespace umbriel {
     }
     // Animations only tick from an output frame; schedule them all so an idle desktop starts both timelines from the
     // same frame.
-    if (output.animateTo(row, velocity, m_context.scene.clock.nowMsec())) {
+    if (m_zoom.carousel()) {
+      row = carouselNearest(row, output.scroll().current(), output.rowCount());
+    }
+    if (output.animateTo(row, velocity, m_context.scene.clock.nowMsec(), m_zoom.carousel() && m_zoom.closing())) {
       scheduleFrames();
       return true;
     }
