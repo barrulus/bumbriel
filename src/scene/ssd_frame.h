@@ -14,6 +14,7 @@
 #include <string_view>
 #include <vector>
 
+struct fx_curvature;
 struct wlr_scene_node;
 struct wlr_scene_rect;
 struct wlr_scene_buffer;
@@ -57,6 +58,7 @@ namespace umbriel {
     bool maximizeEnabled() const { return m_maximizeEnabled; }
     int titleBarHeight() const { return m_geometry.titleBarHeight; }
     bool contains(const wlr_scene_node* node) const;
+    void setInputCurvature(const fx_curvature* curve, int contentX, int contentY);
     SsdFramePoint pointAt(double x, double y) const;
     void snapshot(wlr_scene_tree* parent) const;
     std::unique_ptr<ViewChromeAttachment> makePreview(wlr_scene_tree* parent) const override;

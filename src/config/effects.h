@@ -16,7 +16,7 @@ namespace umbriel {
 
   class Section;
 
-  enum class EffectKind : std::uint8_t { Animation, Border, Window, Backdrop, Screen, Cursor };
+  enum class EffectKind : std::uint8_t { Animation, Border, Frame, Window, Backdrop, Screen, Cursor };
   enum class EffectSelectionPolicy : std::uint8_t { UnusedFirst, RoundRobin, Random };
   enum class EffectReferenceConstraint : std::uint8_t { PresetOnly, PresetOrPool, PoolRequired };
 
@@ -28,6 +28,8 @@ namespace umbriel {
     Window,
     Overlay,
     BorderEffect,
+    Curvature,
+    Frame,
     Border,
     DimUnfocused,
     WindowsMove,
@@ -127,10 +129,21 @@ namespace umbriel {
     bool operator==(const EffectPool&) const = default;
   };
 
+  struct CurvatureSettings {
+    bool enabled = false;
+    double horizontal = 0.12;
+    double vertical = 0.08;
+    int durationMs = 180;
+    bool operator==(const CurvatureSettings&) const = default;
+  };
+
   struct Effects {
+    CurvatureSettings curvature;
+
     std::vector<EffectPreset> presets;
     std::vector<EffectPool> pools;
     std::string border; // "" = off
+    std::string frame;  // persistent casing, independent of border focus
     std::string window;
     std::string backdrop;
     std::string screen;

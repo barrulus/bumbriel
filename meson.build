@@ -1237,6 +1237,7 @@ core_sources = files(
   'src/core/process_syscall.cpp',
   'src/core/sd_bus.cpp',
   'src/view/view_capture.cpp',
+  'src/view/view_curvature.cpp',
   'src/view/view_attachment.cpp',
   'src/view/view_chrome.cpp',
   'src/view/popup.cpp',
@@ -1562,7 +1563,7 @@ install_data(
 # Bundled effect presets: each directory holds the preset's shader and an
 # effect.toml that defines it without selecting it. Users include the TOML and
 # select the name.
-foreach effect : ['animation/reveal', 'animation/squash', 'animation/workspace_wipe', 'border/pulse', 'border/audio', 'backdrop/glass', 'backdrop/liquid-glass', 'window/scanlines', 'screen/vignette', 'cursor/glow', 'cursor/trail', 'cursor/trail-path']
+foreach effect : ['animation/reveal', 'animation/squash', 'animation/workspace_wipe', 'border/pulse', 'border/audio', 'frame/crt', 'backdrop/glass', 'backdrop/liquid-glass', 'window/scanlines', 'screen/vignette', 'cursor/glow', 'cursor/trail', 'cursor/trail-path']
   install_data(
     'examples/effects' / effect / 'shader.glsl',
     'examples/effects' / effect / 'effect.toml',

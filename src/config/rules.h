@@ -203,6 +203,10 @@ namespace umbriel {
     std::optional<int> cornerRadius;
     std::optional<bool> shadow;
     // Override [effects] defaults for matching windows. "off" disables the selected effect.
+    std::optional<std::string> frameEffect;
+    std::optional<bool> curved;
+    std::optional<double> curvatureHorizontal;
+    std::optional<double> curvatureVertical;
     std::optional<std::string> borderEffect;
     std::optional<bool> borderUnfocused;
     std::optional<std::string> windowEffect;

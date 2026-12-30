@@ -1,4 +1,8 @@
 #pragma once
+#include "core/animated_value.h"
+extern "C" {
+#include <umbrielfx/render/curvature.h>
+}
 
 #include "core/animatable.h"
 #include "scene/node.h"
@@ -39,6 +43,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 struct wlr_scene_node;
 struct wlr_scene_tree;
@@ -220,6 +225,18 @@ namespace umbriel {
     bool tickAnimations(double nowMsec) override;
     bool hasActiveAnimations() const override;
     bool animatesOn(const DesktopOutput* output) const override;
+    void toggleCurvature();
+    void resetCurvature();
+    bool curvatureEnabled() const { return m_curvatureEnabled; }
+    bool curvatureAnimating() const { return m_curvatureHorizontal.animating() || m_curvatureVertical.animating(); }
+    bool curvatureActive() const { return m_curvature.horizontal != 0 || m_curvature.vertical != 0; }
+    const fx_curvature& curvature() const { return m_curvature; }
+    void updateCurvature(const ResolvedWindowRule& rule);
+    void syncCurvature(wlr_scene_tree* target, bool ownTrees);
+    void registerFlatPopup(class Popup* popup);
+    void unregisterFlatPopup(class Popup* popup);
+    void clearCurvature();
+
     // Kick the owning output so an animation started outside a frame gets ticked.
     void scheduleFrame();
     // Push the current output's scale to every surface of this toplevel (fractional-scale + preferred buffer scale,
@@ -255,6 +272,13 @@ namespace umbriel {
     ViewMotion m_motion;
     WindowPresentation m_presentation;
     LifecycleFade m_fade;
+    fx_curvature m_curvature{};
+    bool m_curvatureEnabled = false;
+    AnimatedValue m_curvatureHorizontal{0.0};
+    AnimatedValue m_curvatureVertical{0.0};
+    std::optional<bool> m_curvatureOverride;
+    std::vector<class Popup*> m_flatPopups;
+
     EffectBindings m_effectBindings;
     DragPresentation m_drag;
     SceneStacking m_stacking;

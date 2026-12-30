@@ -1,0 +1,4 @@
+[effects.preset.crt]
+kind = "frame"
+shader = "shader.glsl"
+animated = false

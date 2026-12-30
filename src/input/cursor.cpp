@@ -12,6 +12,7 @@
 #include "input/input_activity.h"
 #include "input/input_capture.h"
 #include "input/seat.h"
+#include "input/surface_coordinates.h"
 #include "input/window_drag.h"
 #include "layer/layer_surfaces.h"
 #include "layout/layout.h"
@@ -152,6 +153,12 @@ namespace umbriel {
     forwardEffectPointer();
   }
 
+  void Cursor::mapCurvedPoint(wlr_surface* surface, double sx, double sy, double& lx, double& ly) const {
+    if (auto* view = View::fromSurface(surface); view != nullptr && view->curvatureActive()) {
+      surfaceLayoutCoordinates(m_scene.roots.scene(), surface, surfaceScale(surface), sx, sy, &lx, &ly);
+    }
+  }
+
   std::optional<SurfacePoint> Cursor::surfacePointAt(wlr_surface* surface, double lx, double ly) const {
     return umbriel::surfacePointAt(m_scene.roots.scene(), surface, surfaceScale(surface), lx, ly);
   }
@@ -289,8 +296,9 @@ namespace umbriel {
       const double whole = std::round(value);
       return std::abs(value - whole) < 1e-6 ? whole : value;
     };
-    const double lx = snap(wlr()->x + ((sx - from.sx) / scale));
-    const double ly = snap(wlr()->y + ((sy - from.sy) / scale));
+    double lx = snap(wlr()->x + ((sx - from.sx) / scale));
+    double ly = snap(wlr()->y + ((sy - from.sy) / scale));
+    mapCurvedPoint(surface, sx, sy, lx, ly);
     if (!wlr_output_layout_contains_point(m_targets.outputs.layout(), nullptr, lx, ly)) {
       return;
     }
@@ -614,8 +622,12 @@ namespace umbriel {
       // would turn compositor-driven window animation into apparent pointer travel and make small clicks look like
       // client drags.
       const double scale = surfaceScale(seat->pointer_state.focused_surface);
-      const double sx = seat->pointer_state.sx + ((wlr()->x - motion.oldX) * scale);
-      const double sy = seat->pointer_state.sy + ((wlr()->y - motion.oldY) * scale);
+      double sx = seat->pointer_state.sx + ((wlr()->x - motion.oldX) * scale);
+      double sy = seat->pointer_state.sy + ((wlr()->y - motion.oldY) * scale);
+      auto* surface = seat->pointer_state.focused_surface;
+      if (auto* view = View::fromSurface(surface); view != nullptr && view->curvatureActive()) {
+        surfaceLocalCoordinates(m_scene.roots.scene(), surface, scale, wlr()->x, wlr()->y, &sx, &sy);
+      }
       wlr_seat_pointer_notify_motion(seat, timeMsec, sx, sy);
       m_constraints.update(seat->pointer_state.focused_surface);
       return;
@@ -701,13 +713,25 @@ namespace umbriel {
       m_grab.updateDropTarget();
       return;
     }
+    auto* focused = seat->pointer_state.focused_surface;
+    const View* view = View::fromSurface(focused);
+    const bool bending = view != nullptr && view->curvatureAnimating();
+    if (bending && m_grab.isPassthrough() && seat->pointer_state.button_count != 0) {
+      if (auto point = surfacePointAt(focused, wlr()->x, wlr()->y)) {
+        wlr_seat_pointer_notify_motion(seat, monotonicMsec(), point->sx, point->sy);
+        wlr_seat_pointer_notify_frame(seat);
+      }
+      return;
+    }
     // A held button keeps an implicit grab in the coordinate space of its press.
     if (!m_grab.isPassthrough() || seat->pointer_state.button_count != 0) {
       return;
     }
     // Content still in motion would flicker hover state on every frame. The next press resolves it regardless.
     if (!m_session.state.hidden()
-        && (m_targets.desktop.overview.active() || m_scene.clock.activeFor(output) || m_gestures.movingContent())) {
+        && (m_targets.desktop.overview.active()
+            || (m_scene.clock.activeFor(output) && !bending)
+            || m_gestures.movingContent())) {
       return;
     }
 

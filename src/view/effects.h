@@ -44,6 +44,7 @@ namespace umbriel {
     explicit ViewEffects(EffectRegistry& registry) : m_registry(registry) {}
     void syncNames(const Effects& effects);
     void resetSlots();
+    void setFrame(std::string name) { m_frame = name == kEffectOff ? "" : std::move(name); }
     auto& slot(this auto& self, EffectKind kind) {
       switch (kind) {
       case EffectKind::Border:
@@ -56,12 +57,16 @@ namespace umbriel {
         std::unreachable();
       }
     }
+    const std::string& frameName() const { return m_frame; }
     const std::string& borderName() const { return m_border; }
     const std::string& windowName() const { return m_window; }
     const std::string& backdropName() const { return m_backdrop; }
     // Preset padding, 0 when no border preset with a compiled program is selected.
     int borderPadding() const;
     struct ApplyInput {
+      wlr_scene_node* frame = nullptr;
+      std::array<float, 2> curvature{};
+      float opacity = 1.0F;
       wlr_scene_node* surface = nullptr;
       wlr_scene_node* border = nullptr;
       std::span<wlr_scene_node* const> backdrops;
@@ -73,8 +78,11 @@ namespace umbriel {
       const void* output = nullptr; // the output driving this instance's frames
       wlr_box outputBox{};          // that output's layout box: an instance is visible only inside it
     };
-    // True when a border, window, or backdrop preset is selected for this view: the caller reads the clock only then.
-    bool configured() const { return !m_border.empty() || !m_window.empty() || !m_backdrop.empty(); }
+    // True when a frame, border, window, or backdrop preset is selected for this view: the caller reads the clock only
+    // then.
+    bool configured() const {
+      return !m_frame.empty() || !m_border.empty() || !m_window.empty() || !m_backdrop.empty();
+    }
     // True when apply() reads `surface`: a window preset or a border preset with an overlay is selected, or a node of
     // this view is in the ledger.
     bool needsSurface() const { return !m_window.empty() || m_overlay || !m_owners.empty(); }
@@ -95,6 +103,8 @@ namespace umbriel {
     EffectSlot m_borderSlot;
     EffectSlot m_windowSlot;
     EffectSlot m_backdropSlot;
+    void applyFrame(const ApplyInput& input);
+    std::string m_frame;
     std::string m_border;
     std::string m_window;
     std::string m_backdrop;

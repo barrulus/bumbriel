@@ -256,8 +256,10 @@ Sizing rules per layout live in [Window sizing and states](window-states.md#exte
 | `window-kill [<window-id>]`                                  | Forcefully close the focused or given window's client      |
 | `window-minimize [<window-id>]`                              | Minimize the focused floating window, or the given window  |
 | `window-modify-opacity <delta> [--window <window-id>]`       | Adjust the window's opacity by a signed delta              |
+| `window-reset-curvature [<window-id>]`                       | Restore curvature rules on the focused or given window     |
 | `window-restore-minimized`                                   | Restore the latest minimized window on this workspace      |
 | `window-set-opacity <opacity\|reset> [--window <window-id>]` | Set the window's opacity or reset it to default            |
+| `window-toggle-curvature [<window-id>]`                      | Toggle curvature on the focused or given window            |
 | `window-toggle-floating [<window-id>]`                       | Float or tile the focused window, or the given window      |
 | `window-toggle-fullscreen`                                   | Toggle fullscreen or exit a window covering the focus      |
 | `window-toggle-maximize`                                     | Toggle maximize for the focused window                     |

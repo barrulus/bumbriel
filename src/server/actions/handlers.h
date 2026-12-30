@@ -54,6 +54,8 @@ namespace umbriel {
     bool toggleMaximizeToEdges(Server& server, const Keybind& bind, std::string* error);
     bool toggleFullscreen(Server& server, const Keybind& bind, std::string* error);
     bool toggleWindowedFullscreen(Server& server, const Keybind& bind, std::string* error);
+    bool toggleCurvature(Server& server, const Keybind& bind, std::string* error);
+    bool resetCurvature(Server& server, const Keybind& bind, std::string* error);
     bool toggleFloating(Server& server, const Keybind& bind, std::string* error);
     bool togglePinned(Server& server, const Keybind& bind, std::string* error);
     bool setRegion(Server& server, const Keybind& bind, std::string* error);

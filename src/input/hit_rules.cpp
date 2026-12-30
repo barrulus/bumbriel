@@ -1,6 +1,7 @@
 #include "input/hit_rules.h"
 
 #include "input/input_targets.h"
+#include "input/surface_coordinates.h"
 #include "layer/layer_surface.h"
 #include "scene/desktop_outputs.h"
 #include "scene/presentation_coords.h"
@@ -44,40 +45,11 @@ namespace umbriel {
       return std::nullopt;
     }
 
-    struct SurfacePosition {
-      wlr_surface* target;
-      double x = 0;
-      double y = 0;
-      wlr_box clip{};
-      bool found = false;
-    } position{surface};
-
-    wlr_scene_node_for_each_buffer(
-        &scene->tree.node,
-        [](wlr_scene_buffer* buffer, int /*x*/, int /*y*/, void* data) {
-          auto* position = static_cast<SurfacePosition*>(data);
-          if (position->found) {
-            return;
-          }
-          wlr_scene_surface* sceneSurface = wlr_scene_surface_try_from_buffer(buffer);
-          if (sceneSurface != nullptr && sceneSurface->surface == position->target) {
-            sceneNodePresentationCoords(&buffer->node, &position->x, &position->y);
-            wlr_scene_surface_get_clip(sceneSurface, &position->clip);
-            position->found = true;
-          }
-        },
-        &position
-    );
-
-    if (!position.found) {
-      return std::nullopt;
+    SurfacePoint point{};
+    if (surfaceLocalCoordinates(scene, surface, scale, lx, ly, &point.sx, &point.sy)) {
+      return point;
     }
-    // A clipped surface's buffer starts at the clip origin; add the clip back, as the scene hit test does, so motion
-    // matches the coordinates the surface got on press.
-    return SurfacePoint{
-        .sx = (lx - position.x + position.clip.x) * scale,
-        .sy = (ly - position.y + position.clip.y) * scale,
-    };
+    return std::nullopt;
   }
 
 } // namespace umbriel

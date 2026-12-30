@@ -186,6 +186,8 @@ namespace umbriel {
         return {&layers.effect, layers.enabled};
       case AnimationEvent::Window:
       case AnimationEvent::Overlay:
+      case AnimationEvent::Curvature:
+      case AnimationEvent::Frame:
       case AnimationEvent::BorderEffect:
       case AnimationEvent::WindowsResize:
       case AnimationEvent::Drag:

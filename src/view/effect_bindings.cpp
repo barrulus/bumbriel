@@ -55,6 +55,8 @@ namespace umbriel {
     if (!m_effectRegistry.buildingFrame()) {
       cancelSelection();
     }
+    m_effects.setFrame(rule.frameEffect.value_or(config().effects.frame));
+    m_view.updateCurvature(rule);
     select(EffectKind::Border, config().effects.border, rule.borderEffect);
     select(EffectKind::Window, config().effects.window, rule.windowEffect);
     select(EffectKind::Backdrop, config().effects.backdrop, rule.backdropEffect);
@@ -123,6 +125,7 @@ namespace umbriel {
 
   void EffectBindings::windowMapped() {
     m_effects.resetSlots();
+    m_view.clearCurvature();
     m_heldSnapshotMasked = false;
   }
 
@@ -156,6 +159,7 @@ namespace umbriel {
     });
     cancelSelection();
     m_effects.resetSlots();
+    m_view.clearCurvature();
     return runtime;
   }
 
@@ -336,6 +340,7 @@ namespace umbriel {
         border, AnimationEvent::Border, m_view.focusChrome().innerColor(),
         m_view.focusChrome().focused() ? 1.0F : -1.0F, borderEffectOverride
     );
+    m_view.syncCurvature(target, ownTrees);
     // Persistent effects. With none configured this costs one string check per slot and never reads the clock.
     if (m_effects.configured() || m_effects.needsSurface()) {
       wlr_scene_node* captureSurface = nullptr;
@@ -374,6 +379,10 @@ namespace umbriel {
         );
       }
       m_effects.apply({
+          .frame = &target->node,
+          .curvature =
+              {static_cast<float>(m_view.curvature().horizontal), static_cast<float>(m_view.curvature().vertical)},
+          .opacity = m_view.opacity().effective(),
           .surface = surface,
           .border = border,
           .backdrops = popupBackdrops.empty() ? std::span<wlr_scene_node* const>(backdrops)

@@ -96,11 +96,13 @@ static void scene_effects_recount(struct scene_effects* effects) {
   effects->transient = 0;
   effects->persistent = 0;
   effects->backdrop = 0;
+  effects->frames = 0;
   effects->bounded = 0;
   struct scene_animation* animation;
   wl_list_for_each(animation, &effects->animations, link) {
     effects->transient += animation->transient;
     effects->persistent += animation->persistent;
+    effects->frames += animation->shaders[FX_SLOT_FRAME] != NULL;
     effects->backdrop +=
         animation->shaders[FX_SLOT_WINDOW] != NULL && animation->shaders[FX_SLOT_WINDOW]->kind == FX_EFFECT_BACKDROP;
     effects->bounded += animation->bounded;

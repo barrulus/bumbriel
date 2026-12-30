@@ -8,7 +8,9 @@
 #include "types/scene/effect_damage.h"
 #include "types/scene/live_blur_cache.h"
 #include "types/scene/render.h"
+#include "types/scene/render_animation.h"
 #include "types/wlr_scene.h"
+#include "umbrielfx/render/curvature.h"
 #include "umbrielfx/render/effect.h"
 #include "umbrielfx/render/pass.h"
 #include "umbrielfx/types/scene/background.h"
@@ -36,6 +38,7 @@ static const char* const kSources[] = {
     [FX_EFFECT_WINDOW] = "vec4 window(vec2 uv) { return umbriel_sample(uv).bgra; }",
     [FX_EFFECT_BACKDROP] = "vec4 backdrop(vec2 uv) { return umbriel_sample(uv); }",
     [FX_EFFECT_SCREEN] = "vec4 screen(vec2 uv) { return umbriel_sample(uv) * 0.5; }",
+    [FX_EFFECT_FRAME] = "vec4 frame(vec2 uv) { return vec4(0.0, 1.0, 0.0, 1.0); }",
     [FX_EFFECT_CURSOR] = "vec4 cursor(vec2 uv) { return vec4(umbriel_pointer, 0.0, 1.0); }",
 };
 
@@ -1723,6 +1726,30 @@ static bool test_fractional_geometry(struct fixture* fixture) {
           wlr_scene_node_at(&scene->tree.node, 102.5, -17, &sx, &sy) == &rect->node && fabs(sx - 1.0 / 12.0) < 0.00001,
           "input follows the fractional presentation and returns local coordinates"
       );
+      const struct fx_curvature curvature = {
+          .box = {0, 0, 2, 2},
+          .horizontal = 0.25,
+          .vertical = 0.2,
+      };
+      wlr_scene_node_set_input_curvature(&rect->node, &curvature);
+      ok &= check(
+          wlr_scene_node_at(&scene->tree.node, 103, -17.5, &sx, &sy) == &rect->node
+              && fabs(sx - 0.46875) < 0.00001
+              && fabs(sy - 0.475) < 0.00001,
+          "curved input composes with nested fractional presentation"
+      );
+      ok &= check(
+          wlr_scene_node_to_local(&rect->node, 103, -17.5, &sx, &sy)
+              && fabs(sx - 0.46875) < 0.00001
+              && fabs(sy - 0.475) < 0.00001,
+          "grab coordinates use the same curved fractional presentation as hit testing"
+      );
+      wlr_scene_node_from_local(&rect->node, 0.46875, 0.475, &sx, &sy);
+      ok &= check(
+          fabs(sx - 103) < 0.00001 && fabs(sy + 17.5) < 0.00001,
+          "surface coordinates map back through curvature and fractional presentation"
+      );
+      wlr_scene_node_set_input_curvature(&rect->node, NULL);
     }
     if (frames[i].clipped) {
       ok &= check(

@@ -16,4 +16,10 @@ bool scene_node_map_point(
 // Whether a node other than a buffer takes input at a point in its own coordinates.
 bool scene_node_shape_accepts_point(struct wlr_scene_node* node, double x, double y);
 
+// The layout-space box walk cannot reject children until their parent's curve has been applied.
+bool scene_input_curved(void);
+struct wlr_scene_node* scene_input_at_transformed(
+    struct wlr_scene_node* node, double lx, double ly, double* nx, double* ny, const struct wlr_scene_node* excluded
+);
+
 #endif

@@ -141,6 +141,28 @@ namespace umbriel::actions {
     return true;
   }
 
+  bool toggleCurvature(Server& server, const Keybind& bind, std::string* error) {
+    const auto target = server.targets().client(windowId(bind));
+    if (!target) {
+      return decline(error, target.error());
+    }
+    if (*target != nullptr) {
+      (*target)->toggleCurvature();
+    }
+    return true;
+  }
+
+  bool resetCurvature(Server& server, const Keybind& bind, std::string* error) {
+    const auto target = server.targets().client(windowId(bind));
+    if (!target) {
+      return decline(error, target.error());
+    }
+    if (*target != nullptr) {
+      (*target)->resetCurvature();
+    }
+    return true;
+  }
+
   bool toggleFloating(Server& server, const Keybind& bind, std::string* error) {
     const std::string_view id = windowId(bind);
     const auto named = id.empty() ? std::expected<View*, std::string>(nullptr) : server.targets().placement(id);

@@ -75,17 +75,21 @@ namespace umbriel {
       return {};
     }
     const SurfaceHit bare{.sx = hit.sx, .sy = hit.sy};
-    if (hit.node->type != WLR_SCENE_NODE_BUFFER) {
-      return bare;
-    }
-    wlr_scene_surface* sceneSurface = wlr_scene_surface_try_from_buffer(wlr_scene_buffer_from_node(hit.node));
-    if (sceneSurface == nullptr) {
-      return bare;
-    }
-
     SurfaceHit found = bare;
-    found.surface = sceneSurface->surface;
-    wlr_scene_tree* tree = hit.node->parent;
+    wlr_scene_tree* tree = nullptr;
+    if (hit.node->type == WLR_SCENE_NODE_TREE) {
+      // A material frame owns its casing without forwarding clicks to the client.
+      tree = wlr_scene_tree_from_node(hit.node);
+    } else if (hit.node->type == WLR_SCENE_NODE_BUFFER) {
+      auto* surface = wlr_scene_surface_try_from_buffer(wlr_scene_buffer_from_node(hit.node));
+      if (surface == nullptr) {
+        return bare;
+      }
+      found.surface = surface->surface;
+      tree = hit.node->parent;
+    } else {
+      return bare;
+    }
     SceneNode* sceneNode = nullptr;
     while (tree != nullptr && (sceneNode = sceneNodeFrom(tree->node.data)) == nullptr) {
       tree = tree->node.parent;

@@ -22,6 +22,7 @@ namespace {
 
 UMBRIEL_TEST(effectKindsParseTheirCanonicalNamesOnly) {
   CHECK(umbriel::parseEffectKind("animation") == EffectKind::Animation);
+  CHECK(umbriel::parseEffectKind("frame") == EffectKind::Frame);
   CHECK(umbriel::parseEffectKind("border") == EffectKind::Border);
   CHECK(umbriel::parseEffectKind("window") == EffectKind::Window);
   CHECK(umbriel::parseEffectKind("backdrop") == EffectKind::Backdrop);

@@ -15,6 +15,9 @@ struct scene_presentation {
   bool rigid;
 };
 
+// This node's correction, relative to its logical origin, without ancestor transforms.
+struct scene_presentation scene_presentation_local_transform(struct wlr_scene_node* node);
+
 struct scene_presentation scene_presentation_transform(struct wlr_scene_node* node);
 
 struct wlr_fbox presentation_box(const struct wlr_box* box, const struct scene_presentation* map);

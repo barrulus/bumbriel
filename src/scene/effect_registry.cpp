@@ -24,6 +24,8 @@ namespace umbriel {
     static_assert(kMaxMaterialPasses == FX_MATERIAL_MAX_PASSES);
     // Event loops here and in change.cpp end at Overview; the slot table must agree.
     static_assert(static_cast<unsigned>(AnimationEvent::Overview) + 1 == FX_ANIMATION_SLOTS);
+    static_assert(static_cast<unsigned>(AnimationEvent::Curvature) == FX_SLOT_CURVATURE);
+    static_assert(static_cast<unsigned>(AnimationEvent::Frame) == FX_SLOT_FRAME);
     static_assert(static_cast<unsigned>(AnimationEvent::Window) == FX_SLOT_WINDOW);
     static_assert(static_cast<unsigned>(AnimationEvent::BorderEffect) == FX_SLOT_BORDER_EFFECT);
     static_assert(static_cast<unsigned>(AnimationEvent::WindowsResize) == FX_SLOT_WINDOWS_RESIZE);
@@ -57,6 +59,16 @@ vec4 animation(vec2 uv) {
   vec2 source = vec2(clamp(across, 0.0, 1.0), p.y);
   return umbriel_sample(side ? source.yx : source) * clamp(distanceToEdge + 0.5, 0.0, 1.0);
 })";
+    constexpr const char* kCurvature = R"(
+uniform vec2 umbriel_curvature;
+uniform vec4 umbriel_curve_box;
+vec4 animation(vec2 uv) {
+  vec2 p = (uv - umbriel_curve_box.xy) / umbriel_curve_box.zw * 2.0 - 1.0;
+  vec2 q = p * (vec2(1.0) + umbriel_curvature * p.yx * p.yx);
+  vec2 source = umbriel_curve_box.xy + (q + 1.0) * 0.5 * umbriel_curve_box.zw;
+  return umbriel_sample(source);
+}
+)";
 
     // The drag slot's built-in program. uv spans the drawn rectangle (node plus
     // expand); the inverse lookup contracts by DragPhysics::kContraction per step,
@@ -119,6 +131,8 @@ vec4 animation(vec2 uv) {
       switch (kind) {
       case EffectKind::Animation:
         return FX_EFFECT_ANIMATION;
+      case EffectKind::Frame:
+        return FX_EFFECT_FRAME;
       case EffectKind::Border:
         return FX_EFFECT_BORDER;
       case EffectKind::Backdrop:
@@ -175,6 +189,8 @@ vec4 animation(vec2 uv) {
   void EffectRegistry::clear() {
     m_programs.clear();
     m_builtinFade.reset();
+    m_curvature.reset();
+    m_curvatureCompiled = false;
     m_resizeCrossfade.reset();
     m_minimizeTaper.reset();
     dropDeformation();
@@ -240,6 +256,7 @@ vec4 animation(vec2 uv) {
         names.emplace_back(name);
       }
     };
+    add(settings.effects.frame);
     add(settings.effects.border);
     add(settings.effects.window);
     add(settings.effects.backdrop);
@@ -247,6 +264,7 @@ vec4 animation(vec2 uv) {
     add(settings.effects.screenCast);
     add(settings.effects.cursor);
     for (const WindowRule& rule : settings.windowRules) {
+      add(rule.frameEffect.value_or(""));
       add(rule.borderEffect.value_or(""));
       add(rule.windowEffect.value_or(""));
       add(rule.backdropEffect.value_or(""));
@@ -368,12 +386,24 @@ vec4 animation(vec2 uv) {
       // Programs belong to one GL context. A new renderer starts from nothing.
       m_programs.clear();
       m_builtinFade.reset();
+      m_curvature.reset();
+      m_curvatureCompiled = false;
       m_resizeCrossfade.reset();
       m_minimizeTaper.reset();
       dropDeformation();
       m_renderer = renderer;
     }
     const Config& settings = config();
+    if (!m_curvatureCompiled) {
+      m_curvatureCompiled = true;
+      m_curvature = {
+          fx_effect_shader_create(m_renderer, FX_EFFECT_ANIMATION, kCurvature, "window.curvature"),
+          fx_effect_shader_unref
+      };
+      if (!m_curvature) {
+        kLog.error("the curvature program failed to compile; windows remain flat");
+      }
+    }
     std::vector<std::string> names;
     referencedNames(names);
     std::erase_if(m_programs, [&](const auto& item) { return std::ranges::find(names, item.first) == names.end(); });

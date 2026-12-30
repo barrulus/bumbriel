@@ -75,6 +75,38 @@ border_effect_unfocused = true
 
 A window rule's `border_effect_unfocused` accepts `true` or `false` and overrides `[effects].border_unfocused`. Omission inherits the global setting; the last matching rule that sets it wins. It controls whether the selected effect can draw without focus, including on overview cards. Use `border_effect` to select a different preset and `match.is_focused` to select it by focus state. Decoration, urgency, and fullscreen restrictions still apply.
 
+## Window frames
+
+A frame paints a casing between the curved content silhouette and the original decorated window outline. It stays visible on focused and unfocused decorated windows, including urgent windows, independently of `border_unfocused`. Fullscreen hides it. Without curvature, it paints the ordinary border band. The configured border widths set its minimum thickness; curvature adds space at the corners. Frames stay within the window's original bounds and do not occupy layout gaps.
+
+Include `frame/crt/effect.toml` from the bundled effects directory, then select it:
+
+```toml
+[effects]
+frame = "crt"
+
+[effects.curvature]
+enabled = true
+
+[[window_rule]]
+match.app_id = "^mpv$"
+frame_effect = "off"
+```
+
+`frame_effect` can select another frame preset or disable it with `"off"`. The last matching rule wins, so `match.is_focused` can choose different materials for focused and unfocused windows. Frame selectors accept presets, not pools. A frame follows window movement, fades, opacity, stacking, shadows, and overview cards. Its geometric band accepts clicks to focus the window without forwarding those clicks to the client. Frame decorations appear in output captures, like borders.
+
+To write your own, declare a preset with `kind = "frame"` and a shader containing `vec4 frame(vec2 uv)`. Return premultiplied RGBA for the material. Umbriel clips that result to the casing and composites it with the curved window; the shader cannot paint over the client interior or beyond the outer outline through its return value.
+
+The shader has the shared time, palette, audio and sampling helpers, plus:
+
+- `umbriel_frame_inner_distance(uv)`: signed logical-pixel distance to the curved content edge, positive in the casing. The boundary is exact; distance uses a first-order gradient correction for the curvature warp, suitable for bevels near the edge.
+- `umbriel_frame_outer_distance(uv)`: signed logical-pixel distance to the original rounded outer outline, negative inside it.
+- `umbriel_frame_focused`: `1.0` when focused, otherwise `0.0`.
+- `umbriel_frame_inner` and `umbriel_frame_outer`: normalized source-content and outer boxes as `vec4(x, y, width, height)`, relative to the effect canvas.
+- `umbriel_curve_box` and `umbriel_curvature`: the same domain and strengths used by the compositor's curvature pass.
+
+Frame presets accept `palette`, `animated`, and `speed` with the same meanings as border presets. For a static material use `animated = false`. The bundled CRT preset demonstrates an inset glass lip, bevel, and focus tint.
+
 ## Settings
 
 `[effects]`:
@@ -82,6 +114,7 @@ A window rule's `border_effect_unfocused` accepts `true` or `false` and override
 | Key                | Default | Description                                                                                                                                                                                               |
 | ------------------ | ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `border`           | `""`    | Border preset or pool for the focused window, and for eligible unfocused windows allowed by `border_unfocused` or a window rule's `border_effect_unfocused`.                                              |
+| `frame`            | `""`    | Frame preset for every decorated, non-fullscreen window, regardless of focus.                                                                                                                             |
 | `backdrop`         | `""`    | Backdrop preset or pool behind each window. Window rules can override it with `backdrop_effect`.                                                                                                          |
 | `window`           | `""`    | Window preset or pool applied to every window.                                                                                                                                                            |
 | `screen`           | `""`    | Screen preset or pool applied to every output.                                                                                                                                                            |
@@ -110,13 +143,13 @@ Presets and pools share a namespace. Names must be non-empty, cannot be `off`, a
 
 | Key               | Kinds            | Default  | Description                                                                                                          |
 | ----------------- | ---------------- | -------- | -------------------------------------------------------------------------------------------------------------------- |
-| `kind`            | all              | required | `animation`, `border`, `window`, `backdrop`, `screen`, or `cursor`.                                                  |
+| `kind`            | all              | required | `animation`, `border`, `frame`, `window`, `backdrop`, `screen`, or `cursor`.                                         |
 | `shader`          | all              | none     | Path to the GLSL source, at most 256 KiB. Single-pass form; mutually exclusive with `passes`.                        |
 | `passes`          | window, backdrop | none     | Ordered array of 1–8 `{ shader = "file.glsl" }` tables. Each source has the same 256 KiB limit.                      |
 | `palette`         | all              | `false`  | Supply `[colors]` accent and status colors to the program.                                                           |
 | `padding`         | border           | `0`      | Transparent space around the ring the effect may paint, 0 to 1024.                                                   |
-| `speed`           | border           | `1.0`    | Multiplier on `umbriel_time`, 0 to 10. `0` has the same effect as `animated = false`.                                |
-| `animated`        | border           | `true`   | `false` freezes `umbriel_time` at zero and, unless the program reads audio or feedback, keeps the regular shadow.    |
+| `speed`           | border, frame    | `1.0`    | Multiplier on `umbriel_time`, 0 to 10. `0` has the same effect as `animated = false`.                                |
+| `animated`        | border, frame    | `true`   | `false` freezes `umbriel_time` at zero and, unless the program reads audio or feedback, keeps the regular shadow.    |
 | `overlay`         | border           | `""`     | A window preset drawn over the client after its window effect, while the border effect applies.                      |
 | `light.spread`    | border           | `80`     | How far light from the ring spills, 1 to 256 logical pixels. Defining `[effects.preset.<name>.light]` enables light. |
 | `light.intensity` | border           | `1.0`    | Light gain, 0 to 4.                                                                                                  |
@@ -140,6 +173,8 @@ window = "tint"
 ```
 
 ## Material passes
+
+If you used the fork’s `backdrop/glass-multipass/effect.toml` example, switch the include to `backdrop/glass/effect.toml` and set `backdrop_effect = "glass"`. For a tunable lens, see [Liquid glass](#liquid-glass).
 
 Window and backdrop presets accept an ordered chain of up to eight passes. Use `shader` for a single file or `passes` for a chain.
 
@@ -190,7 +225,7 @@ Define or include the `pulse` and `quiet` border presets separately.
 
 `unused_first` chooses the least-held member, breaking ties in list order. `round_robin` hands out members in order and wraps. `random` makes a uniform random choice. Invalid or duplicate members are dropped individually, keeping the first valid occurrence. A missing or non-array `choose`, an invalid policy, or an unsupported kind rejects the pool. An empty pool is inert and can be selected, but cannot be cycled. Pools cannot contain pools.
 
-Use a matching pool for `[effects]` defaults (`border`, `window`, `backdrop`, `screen`, `screen_cast`, `cursor`), window rules (`border_effect`, `window_effect`, `backdrop_effect`), output rules (`screen_effect`, `screen_cast_effect`), or runtime actions. Animation bindings, border `overlay`, and layer-rule `backdrop_effect` require presets. Definitions and references may be in different included files. Inspection lists included files first and preserves declaration order within each file. Members keep `choose` order.
+Use a matching pool for `[effects]` defaults (`border`, `window`, `backdrop`, `screen`, `screen_cast`, `cursor`), window rules (`border_effect`, `window_effect`, `backdrop_effect`), output rules (`screen_effect`, `screen_cast_effect`), or runtime actions. Animation bindings, frame effects, border `overlay`, and layer-rule `backdrop_effect` require presets. Definitions and references may be in different included files. Inspection lists included files first and preserves declaration order within each file. Members keep `choose` order.
 
 To cycle materials behind the focused window with Alt+W, define or include two `backdrop` presets named `glass` and `liquid-glass`. Each pass must define `vec4 backdrop(vec2 uv)`. Add the binding to your existing `[keybinds]` table.
 
@@ -388,3 +423,37 @@ Referenced presets compile at startup, on effects reload, and during runtime act
 ## Cost
 
 Unreferenced presets and pools add no rendering work. Named keybinds and enabled hot corners and edges prepare programs before use; selections retain bookkeeping state. A border effect renders the ring through a capture and one program pass per frame on each window it draws: the focused window, and eligible unfocused windows allowed by the global setting or a window rule. It requests extra frames only while its program reads `umbriel_time` and its clock advances, capped by `max_fps`. Light adds a second program pass and a blurred pyramid where the ring draws, and a blend on every output its light reaches. Each window preset or border overlay copies the drawn client area once per frame. Each extra pass adds texture traffic. A chain uses up to two reusable intermediate buffers at the current render target size, plus any feedback history. Screen and cursor effects each run one pass over the output or the radius square and disable direct scanout on that output. Drag physics costs only while a window is held or settling. With `in_capture = false`, a pending screencopy or image-copy capture of an output composes its frame twice whenever any window, screen, or cursor effect is visible on that output.
+
+## Curved windows (prototype)
+
+Curvature bends a window's content, title bar and border together, and its shadow follows the resulting silhouette. The desktop and windows behind show through outside that silhouette. Input follows the curve, including while it animates. Floating resize grips follow the curved edges with the existing six-pixel grab band, measured before curvature. Tiled windows retain their rectangular layout slots and existing modifier-based resize controls.
+
+Curvature is independent of window shaders. Remove any coordinate bending and black bezel from a CRT shader when combining it with this feature; keep its scanlines, colour and glow. A window shader runs before curvature.
+
+```toml
+[effects.curvature]
+enabled = false
+horizontal = 0.12
+vertical = 0.08
+duration_ms = 180
+
+[[window_rule]]
+match.app_id = "^my-app$"
+curved = true
+```
+
+These are the defaults. Horizontal and vertical strengths range from `0.0` to `0.35`; zero on both axes is flat. `duration_ms` ranges from 0 to 2000, with zero switching immediately. Disabling animations also switches immediately.
+
+Rules can independently override `curved`, `curvature_horizontal`, and `curvature_vertical`. The last matching rule setting each field wins. Fullscreen windows are always flat, so they cover the complete output. Entering fullscreen immediately removes curvature; leaving fullscreen restores the normal window's curvature with the configured animation.
+
+```sh
+umbriel msg window-toggle-curvature
+umbriel msg window-toggle-curvature <window-id>
+umbriel msg window-reset-curvature <window-id>
+```
+
+Toggle overrides the rule for that window and does nothing while it is fullscreen. Reset clears the override and restores the rules. Runtime overrides are not written to configuration.
+
+XDG menus and tooltips stay flat and move with their transformed anchor. Nested menus remain attached to their flat parent menu. The application continues to receive ordinary surface coordinates. `windows --json` exposes `curvature` with its enabled state, current horizontal/vertical strengths and animation state.
+
+This prototype is intended for visual testing before performance tuning. Whole output captures include the shape; individual-window captures retain the application's rectangular surface. Xwayland override-redirect menus are not yet reanchored. Combining curvature with other geometry-changing animation shaders can still make their visual deformation diverge from pointer coordinates; the curvature mapping itself is shared between drawing and input.

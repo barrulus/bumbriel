@@ -16,27 +16,29 @@ struct wlr_scene_tree;
 struct fx_effect_shader;
 
 // Composition slots. Descendants compose before ancestors; on one node the
-// slots compose in ascending order. Slots 0..2 are persistent effects and
+// slots compose in ascending order. Slots 0..4 are persistent effects and
 // never count as running animations.
-#define FX_ANIMATION_SLOTS 14
+#define FX_ANIMATION_SLOTS 16
 #define FX_MATERIAL_MAX_PASSES 8
 #define FX_ANIMATION_DEPTH 24
 #define FX_SLOT_WINDOW 0
 #define FX_SLOT_OVERLAY 1
 #define FX_SLOT_BORDER_EFFECT 2
-#define FX_SLOT_BORDER 3
-#define FX_SLOT_DIM_UNFOCUSED 4
-#define FX_SLOT_WINDOWS_MOVE 5
-#define FX_SLOT_WINDOWS_RESIZE 6
-#define FX_SLOT_DRAG 7
-#define FX_SLOT_WINDOWS_IN 8
-#define FX_SLOT_WINDOWS_OUT 9
-#define FX_SLOT_SCRATCHPAD 10
-#define FX_SLOT_LAYERS 11
-#define FX_SLOT_WORKSPACES 12
-#define FX_SLOT_OVERVIEW 13
+#define FX_SLOT_CURVATURE 3
+#define FX_SLOT_FRAME 4
+#define FX_SLOT_BORDER 5
+#define FX_SLOT_DIM_UNFOCUSED 6
+#define FX_SLOT_WINDOWS_MOVE 7
+#define FX_SLOT_WINDOWS_RESIZE 8
+#define FX_SLOT_DRAG 9
+#define FX_SLOT_WINDOWS_IN 10
+#define FX_SLOT_WINDOWS_OUT 11
+#define FX_SLOT_SCRATCHPAD 12
+#define FX_SLOT_LAYERS 13
+#define FX_SLOT_WORKSPACES 14
+#define FX_SLOT_OVERVIEW 15
 
-static inline bool fx_slot_persistent(unsigned slot) { return slot <= FX_SLOT_BORDER_EFFECT; }
+static inline bool fx_slot_persistent(unsigned slot) { return slot <= FX_SLOT_FRAME; }
 static inline bool fx_slot_in_place(unsigned slot) { return slot <= FX_SLOT_OVERLAY; }
 static inline bool fx_slot_expands(unsigned slot) { return slot == FX_SLOT_BORDER_EFFECT || slot == FX_SLOT_DRAG; }
 
@@ -44,6 +46,7 @@ static inline bool fx_slot_expands(unsigned slot) { return slot == FX_SLOT_BORDE
 enum fx_effect_kind {
   FX_EFFECT_ANIMATION,
   FX_EFFECT_BORDER,
+  FX_EFFECT_FRAME,
   FX_EFFECT_WINDOW,
   FX_EFFECT_BACKDROP,
   FX_EFFECT_SCREEN,

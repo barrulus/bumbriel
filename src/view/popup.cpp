@@ -4,11 +4,13 @@
 #include "layer/material/shell_material.h"
 #include "scene/background_effect.h"
 #include "scene/desktop_output.h"
+#include "scene/effect_registry.h"
 #include "scene/node.h"
 #include "view/view.h"
 #include "wlr.h"
 
 #include <cassert>
+#include <cmath>
 
 namespace umbriel {
 
@@ -21,11 +23,39 @@ namespace umbriel {
       assert(parent != nullptr);
       parentTree = static_cast<wlr_scene_tree*>(parent->data);
     }
+    View* owner = View::fromSurface(m_popup->parent);
+    if (owner != nullptr && m_popup->parent == owner->role().surface()) {
+      m_flatTree = wlr_scene_tree_create(owner->sceneTree());
+    }
+    if (m_flatTree != nullptr) {
+      m_view = owner;
+      m_flatTree->node.data = sceneNodeData(owner);
+      parentTree = m_flatTree;
+      m_flatDestroy.notify = [](wl_listener* listener, void*) {
+        Popup* self = wl_container_of(listener, self, m_flatDestroy); // NOLINT(modernize-use-auto)
+        wl_list_remove(&self->m_flatDestroy.link);
+        self->m_flatTree = nullptr;
+      };
+      wl_signal_add(&m_flatTree->node.events.destroy, &m_flatDestroy);
+      owner->registerFlatPopup(this);
+    }
     m_popup->base->data = wlr_scene_xdg_surface_create(parentTree, m_popup->base);
     if (captureTree != nullptr) {
       wlr_scene_xdg_surface_create(captureTree, m_popup->base);
     }
 
+    m_ackConfigure.notify = [](wl_listener* listener, void* data) {
+      Popup* self = wl_container_of(listener, self, m_ackConfigure); // NOLINT(modernize-use-auto)
+      const auto* configure = static_cast<wlr_xdg_surface_configure*>(data);
+      auto rules = configure->popup_configure->rules;
+      rules.size = {0, 0};
+      rules.offset = {0, 0};
+      wlr_box anchor{};
+      wlr_xdg_positioner_rules_get_geometry(&rules, &anchor);
+      self->m_pendingAnchorX = anchor.x;
+      self->m_pendingAnchorY = anchor.y;
+    };
+    wl_signal_add(&m_popup->base->events.ack_configure, &m_ackConfigure);
     m_commit.notify = onCommit;
     wl_signal_add(&m_popup->base->surface->events.commit, &m_commit);
     m_reposition.notify = onReposition;
@@ -44,8 +74,15 @@ namespace umbriel {
   void Popup::forgetBlur() { m_blur = SurfaceBlur(&m_services.effects); }
 
   Popup::~Popup() {
+    if (m_view != nullptr) {
+      m_view->unregisterFlatPopup(this);
+    }
+    if (m_flatTree != nullptr) {
+      wlr_scene_node_destroy(&m_flatTree->node);
+    }
     std::erase(livePopups(), this);
     if (m_commit.link.next != nullptr) {
+      wl_list_remove(&m_ackConfigure.link);
       wl_list_remove(&m_commit.link);
       wl_list_remove(&m_reposition.link);
       wl_list_remove(&m_configure.link);
@@ -88,6 +125,33 @@ namespace umbriel {
   void Popup::onDestroy(wl_listener* listener, void* /*data*/) {
     Popup* self = wl_container_of(listener, self, m_destroy); // NOLINT(modernize-use-auto)
     self->handleDestroy();
+  }
+
+  void Popup::syncCurvature() {
+    if (m_view == nullptr || m_flatTree == nullptr) {
+      return;
+    }
+    auto* root = static_cast<wlr_scene_tree*>(m_view->role().toplevel()->base->data);
+    // The positioner's anchor rectangle is in the parent's window geometry.
+    // Translating the whole popup preserves gravity, offsets and submenu layout.
+    double x = m_anchorX;
+    double y = m_anchorY;
+    const double sourceX = x, sourceY = y;
+    fx_curvature_to_display(&m_view->curvature(), &x, &y);
+    // Keep popup pixels above the casing, including when the glass is flat.
+    const bool framed = m_view->chrome().decorated()
+        && !m_view->role().scheduledFullscreen()
+        && m_services.effects.preset(m_view->effectBindings().effects().frameName(), EffectKind::Frame) != nullptr;
+    const bool curved = m_view->curvatureActive() || framed;
+    wlr_scene_tree* parent = curved ? m_view->sceneTree() : root;
+    if (m_flatTree->node.parent != parent) {
+      wlr_scene_node_reparent(&m_flatTree->node, parent);
+    }
+    wlr_scene_node_set_position(
+        &m_flatTree->node, curved ? root->node.x + static_cast<int>(std::lround(x - sourceX)) : 0,
+        curved ? root->node.y + static_cast<int>(std::lround(y - sourceY)) : 0
+    );
+    wlr_scene_node_set_enabled(&m_flatTree->node, root->node.enabled);
   }
 
   std::vector<Popup*>& Popup::livePopups() {
@@ -151,6 +215,9 @@ namespace umbriel {
   }
 
   void Popup::handleCommit() {
+    m_anchorX = m_pendingAnchorX;
+    m_anchorY = m_pendingAnchorY;
+    syncCurvature();
     updateBlur();
     syncBackdrop();
     if (!m_popup->base->initial_commit) {
@@ -224,6 +291,7 @@ namespace umbriel {
   }
 
   void Popup::handleDestroy() {
+    wl_list_remove(&m_ackConfigure.link);
     if (View* view = View::fromSurface(m_popup->parent); view != nullptr && m_blur.node() != nullptr) {
       view->effectBindings().effects().detachNodes(nullptr, nullptr, &m_blur.node()->node);
     }

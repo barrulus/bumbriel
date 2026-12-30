@@ -69,6 +69,8 @@ namespace umbriel {
         {KeybindAction::ToggleMaximizeToEdges, &actions::toggleMaximizeToEdges},
         {KeybindAction::ToggleFullscreen, &actions::toggleFullscreen},
         {KeybindAction::ToggleWindowedFullscreen, &actions::toggleWindowedFullscreen},
+        {KeybindAction::WindowToggleCurvature, &actions::toggleCurvature},
+        {KeybindAction::WindowResetCurvature, &actions::resetCurvature},
         {KeybindAction::ToggleFloating, &actions::toggleFloating},
         {KeybindAction::TogglePinned, &actions::togglePinned},
         {KeybindAction::WindowFocusNext, with<&actions::focusInCycle, 1>},

@@ -47,6 +47,21 @@ static struct scene_fractional_transform* scene_fractional_transform_get(struct 
   return addon != NULL ? wl_container_of(addon, transform, addon) : NULL;
 }
 
+struct scene_presentation scene_presentation_local_transform(struct wlr_scene_node* node) {
+  const struct scene_fractional_transform* transform =
+      fractional_transform_count != 0 ? scene_fractional_transform_get(node) : NULL;
+  if (transform == NULL) {
+    return (struct scene_presentation){.scale_x = 1, .scale_y = 1};
+  }
+  return (struct scene_presentation){
+      .x = transform->x,
+      .y = transform->y,
+      .scale_x = transform->scale_x,
+      .scale_y = transform->scale_y,
+      .active = true,
+  };
+}
+
 struct scene_presentation scene_presentation_transform(struct wlr_scene_node* node) {
   struct scene_presentation map = {.scale_x = 1, .scale_y = 1, .rigid = true};
   // A dim_behind backdrop is sized to cover an output box in layout coordinates, so ancestor

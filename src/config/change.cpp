@@ -94,7 +94,8 @@ namespace umbriel {
 
     bool selectsEffect(const std::vector<WindowRule>& rules) {
       return std::ranges::any_of(rules, [](const WindowRule& rule) {
-        return rule.borderEffect.has_value()
+        return rule.frameEffect.has_value()
+            || rule.borderEffect.has_value()
             || rule.windowEffect.has_value()
             || rule.backdropEffect.has_value()
             || rule.animationWindowsInEffect.has_value()

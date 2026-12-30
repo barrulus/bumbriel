@@ -423,9 +423,13 @@ namespace umbriel {
           integer("outer_border_width", 0, 100, &W::outerBorderWidth),
           integer("corner_radius", 0, 100, &W::cornerRadius),
           boolean("shadow", &W::shadow),
+          optionalEffectField("frame_effect", &W::frameEffect),
           optionalEffectField("border_effect", &W::borderEffect),
           boolean("border_effect_unfocused", &W::borderUnfocused),
           optionalEffectField("window_effect", &W::windowEffect),
+          boolean("curved", &W::curved),
+          real("curvature_horizontal", 0.0, 0.35, &W::curvatureHorizontal),
+          real("curvature_vertical", 0.0, 0.35, &W::curvatureVertical),
           optionalEffectField("backdrop_effect", &W::backdropEffect),
           registry::table<W>("animation", self, animation),
           registry::table<W>("default_floating_size", self, floatingSize),
@@ -507,6 +511,10 @@ namespace umbriel {
         return false;
       }
       const size_t index = loaded.windowRules.size();
+      recordRuleEffect(
+          context, keys, "frame_effect", EffectKind::Frame,
+          [&loaded, index] { loaded.windowRules[index].frameEffect.reset(); }, EffectReferenceConstraint::PresetOnly
+      );
       recordRuleEffect(context, keys, "border_effect", EffectKind::Border, [&loaded, index] {
         loaded.windowRules[index].borderEffect.reset();
       });

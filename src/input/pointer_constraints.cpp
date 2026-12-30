@@ -254,8 +254,9 @@ namespace umbriel {
     double chosenLy = 0;
     bool found = false;
     const auto reachable = [&](double targetSx, double targetSy) {
-      const double lx = oldX + ((targetSx - seat->pointer_state.sx) / scale);
-      const double ly = oldY + ((targetSy - seat->pointer_state.sy) / scale);
+      double lx = oldX + ((targetSx - seat->pointer_state.sx) / scale);
+      double ly = oldY + ((targetSy - seat->pointer_state.sy) / scale);
+      m_cursor.mapCurvedPoint(constraint->surface, targetSx, targetSy, lx, ly);
       if (!wlr_output_layout_contains_point(m_targets.outputs.layout(), nullptr, lx, ly)) {
         return false;
       }
@@ -286,8 +287,14 @@ namespace umbriel {
     }
     wlr_cursor_warp_closest(m_cursor.wlr(), nullptr, chosenLx, chosenLy);
     m_cursor.noteWarp();
-    const double actualSx = seat->pointer_state.sx + ((m_cursor.wlr()->x - oldX) * scale);
-    const double actualSy = seat->pointer_state.sy + ((m_cursor.wlr()->y - oldY) * scale);
+    double actualSx = seat->pointer_state.sx + ((m_cursor.wlr()->x - oldX) * scale);
+    double actualSy = seat->pointer_state.sy + ((m_cursor.wlr()->y - oldY) * scale);
+    if (auto* view = View::fromSurface(constraint->surface); view != nullptr && view->curvatureActive()) {
+      if (auto point = m_cursor.surfacePointAt(constraint->surface, m_cursor.wlr()->x, m_cursor.wlr()->y)) {
+        actualSx = point->sx;
+        actualSy = point->sy;
+      }
+    }
     wlr_seat_pointer_notify_motion(seat, monotonicMsec(), actualSx, actualSy);
     wlr_seat_pointer_notify_frame(seat);
     return constraintContainsPoint(constraint, actualSx, actualSy);
@@ -400,6 +407,17 @@ namespace umbriel {
     if (!bounds) {
       return;
     }
+    auto* surface = m_session.seat.surface();
+    if (auto* view = View::fromSurface(surface); view != nullptr && view->curvatureActive()) {
+      double lx = m_cursor.wlr()->x + *dx, ly = m_cursor.wlr()->y + *dy;
+      if (auto point = m_cursor.surfacePointAt(surface, lx, ly)) {
+        point->sx = std::clamp(point->sx, 0.0, static_cast<double>(surface->current.width) - 0.01);
+        point->sy = std::clamp(point->sy, 0.0, static_cast<double>(surface->current.height) - 0.01);
+        m_cursor.mapCurvedPoint(surface, point->sx, point->sy, lx, ly);
+        *dx = lx - m_cursor.wlr()->x;
+        *dy = ly - m_cursor.wlr()->y;
+      }
+    }
     pixman_region32_t region{};
     pixman_region32_init_rect(&region, bounds->x, bounds->y, bounds->width, bounds->height);
     double x = 0;
@@ -429,10 +447,12 @@ namespace umbriel {
 
     // The hint and the seat position are surface-local; the cursor moves in layout units.
     const double scale = m_cursor.surfaceScale(constraint->surface);
-    return PointerPosition{
-        m_cursor.wlr()->x + (constraint->current.cursor_hint.x - seat->pointer_state.sx) / scale,
-        m_cursor.wlr()->y + (constraint->current.cursor_hint.y - seat->pointer_state.sy) / scale,
-    };
+    double lx = m_cursor.wlr()->x + (constraint->current.cursor_hint.x - seat->pointer_state.sx) / scale;
+    double ly = m_cursor.wlr()->y + (constraint->current.cursor_hint.y - seat->pointer_state.sy) / scale;
+    m_cursor.mapCurvedPoint(
+        constraint->surface, constraint->current.cursor_hint.x, constraint->current.cursor_hint.y, lx, ly
+    );
+    return PointerPosition{lx, ly};
   }
 
   void PointerConstraints::warpToHint(wlr_pointer_constraint_v1* constraint) {
@@ -509,7 +529,15 @@ namespace umbriel {
 
     double confinedX = 0;
     double confinedY = 0;
-    const bool ok = wlr_region_confine(region, sx, sy, sx + (*dx * scale), sy + (*dy * scale), &confinedX, &confinedY);
+    double nextX = sx + *dx * scale, nextY = sy + *dy * scale;
+    auto* surface = m_active->surface;
+    if (auto* view = View::fromSurface(surface); view != nullptr && view->curvatureActive()) {
+      if (auto next = m_cursor.surfacePointAt(surface, m_cursor.wlr()->x + *dx, m_cursor.wlr()->y + *dy)) {
+        nextX = next->sx;
+        nextY = next->sy;
+      }
+    }
+    const bool ok = wlr_region_confine(region, sx, sy, nextX, nextY, &confinedX, &confinedY);
     if (region == &fullSurface) {
       pixman_region32_fini(&fullSurface);
     }
@@ -517,8 +545,11 @@ namespace umbriel {
       return false;
     }
 
-    *dx = (confinedX - sx) / scale;
-    *dy = (confinedY - sy) / scale;
+    double lx = m_cursor.wlr()->x + (confinedX - sx) / scale;
+    double ly = m_cursor.wlr()->y + (confinedY - sy) / scale;
+    m_cursor.mapCurvedPoint(surface, confinedX, confinedY, lx, ly);
+    *dx = lx - m_cursor.wlr()->x;
+    *dy = ly - m_cursor.wlr()->y;
     return true;
   }
 

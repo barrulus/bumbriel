@@ -86,6 +86,7 @@ namespace umbriel {
   void FullscreenState::setState(bool fullscreen) {
     m_view.role().setFullscreen(fullscreen);
     m_view.chrome().syncSsdFrame();
+    m_view.updateCurvature(m_view.rules().resolved());
   }
 
   void FullscreenState::windowUnmapped() {

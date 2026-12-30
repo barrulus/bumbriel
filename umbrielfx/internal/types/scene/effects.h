@@ -54,6 +54,7 @@ struct scene_effects {
   unsigned transient;
   unsigned persistent;
   unsigned backdrop;
+  unsigned frames;
   unsigned bounded;
   uint64_t content_clock; // last scene_animation.content_serial handed out
   struct wlr_scene_tree* light_layer;

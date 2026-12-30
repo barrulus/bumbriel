@@ -22,6 +22,7 @@
 #include "view/foreign_toplevel.h"
 #include "view/idle_inhibitors.h"
 #include "view/pointer_hold.h"
+#include "view/popup.h"
 #include "view/rule_destination.h"
 #include "view/surface_content.h"
 #include "view/view_capture.h"
@@ -163,6 +164,10 @@ namespace umbriel {
   }
 
   View::~View() {
+    for (Popup* popup : m_flatPopups) {
+      popup->detachView();
+    }
+    m_flatPopups.clear();
     m_opening.clear(true, true);
     m_services.scene.clock.remove(this);
     m_effectBindings.effects().detach();
@@ -609,6 +614,9 @@ namespace umbriel {
     bool active = m_presentation.tick(nowMsec);
     const LifecycleFade::Step fade = m_fade.tick(nowMsec);
     active = active || fade.active;
+    m_curvatureHorizontal.tick(nowMsec);
+    m_curvatureVertical.tick(nowMsec);
+    active = curvatureAnimating() || active;
     const bool opacityChanged = m_opacity.tick(nowMsec);
     const bool blurChanged = m_blur.tick(nowMsec);
     if (opacityChanged || blurChanged) {
@@ -644,6 +652,7 @@ namespace umbriel {
 
   bool View::hasActiveAnimations() const {
     return m_motion.animating()
+        || curvatureAnimating()
         || m_presentation.sizeAnimating()
         || m_fade.value().animating()
         || m_focusChrome.animating()

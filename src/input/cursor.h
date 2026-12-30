@@ -156,6 +156,8 @@ namespace umbriel {
     double surfaceScale(wlr_surface* surface) const { return m_hooks.surfaceScale(surface); }
     // Where a layout point lies on `surface`, whether or not it is on top there.
     std::optional<SurfacePoint> surfacePointAt(wlr_surface* surface, double lx, double ly) const;
+    // Correct a linear surface-to-layout estimate when the owning window bends its content.
+    void mapCurvedPoint(wlr_surface* surface, double sx, double sy, double& lx, double& ly) const;
 #ifdef UMBRIEL_HARNESS
     struct RenderedCursorStateForTest {
       uint32_t textureWidth = 0;

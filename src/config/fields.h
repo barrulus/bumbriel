@@ -127,8 +127,9 @@ namespace umbriel {
               .context = path,
               .name = *value,
               .kind = kind,
-              .constraint = kind == EffectKind::Animation ? EffectReferenceConstraint::PresetOnly
-                                                          : EffectReferenceConstraint::PresetOrPool,
+              .constraint = (kind == EffectKind::Animation || kind == EffectKind::Frame)
+                  ? EffectReferenceConstraint::PresetOnly
+                  : EffectReferenceConstraint::PresetOrPool,
               .source = node.source(),
               .clear = [&selected] { selected.clear(); },
           });

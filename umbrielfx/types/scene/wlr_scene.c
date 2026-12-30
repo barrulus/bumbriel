@@ -1693,6 +1693,10 @@ struct wlr_scene_node* wlr_scene_node_at(struct wlr_scene_node* node, double lx,
 struct wlr_scene_node* wlr_scene_node_at_excluding(
     struct wlr_scene_node* node, double lx, double ly, double* nx, double* ny, const struct wlr_scene_node* excluded
 ) {
+  const struct scene_effects* effects = scene_effects_get(scene_node_get_root(node), false);
+  if (scene_input_curved() || (effects != NULL && effects->frames != 0)) {
+    return scene_input_at_transformed(node, lx, ly, nx, ny, excluded);
+  }
   struct wlr_box box = {.x = floor(lx), .y = floor(ly), .width = 1, .height = 1};
 
   struct node_at_data data = {.excluded = excluded, .lx = lx, .ly = ly};
