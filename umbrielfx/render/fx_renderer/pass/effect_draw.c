@@ -2,6 +2,7 @@
 
 #include "render/fx_renderer/effect.h"
 #include "render/fx_renderer/fx_renderer.h"
+#include "render/fx_renderer/pass/color.h"
 #include "render/fx_renderer/pass/draw.h"
 #include "render/pass.h"
 #include "render/tracy.h"
@@ -75,6 +76,33 @@ bind_audio_texture(struct fx_gles_render_pass* pass, const struct fx_effect_shad
   memcpy(output->audio_bands, bands, sizeof(bands));
   glUniform1i(shader->audio_tex, 3);
   return true;
+}
+
+static void bind_cursor_image(
+    const struct fx_gles_render_pass* pass, const struct fx_effect_shader* shader, const struct fx_cursor_image* image
+) {
+  // Programs are shared across outputs. Reset even when this output has seen no image.
+  static const struct fx_cursor_image empty = {0};
+  if (image == NULL) {
+    image = &empty;
+  }
+  glUniform2fv(shader->cursor_size, 1, image->size);
+  glUniform2fv(shader->cursor_hotspot, 1, image->hotspot);
+  if (shader->cursor_tex < 0) {
+    return;
+  }
+  glActiveTexture(GL_TEXTURE4);
+  glBindTexture(GL_TEXTURE_2D, image->texture != NULL ? fx_get_texture(image->texture)->tex : 0);
+  if (image->texture != NULL) {
+    // The copy is already scaled. Filtering straight RGB into transparent texels darkens edges.
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+  }
+  glUniform1i(shader->cursor_tex, 4);
+  glUniform1i(shader->cursor_linear, fx_pass_linear_sdr_tf(pass));
+  glActiveTexture(GL_TEXTURE0);
 }
 
 void fx_effect_draw(
@@ -169,11 +197,14 @@ void fx_effect_draw(
       memcpy(at.floats, composite->pointer, 2 * sizeof(*composite->pointer));
     }
     fx_effect_shader_bind_uniform(shader, &at);
-    const struct fx_cursor_path* pointer_path = composite->pointer_path;
-    if (pointer_path != NULL && pointer_path->count > 0) {
+    const struct fx_cursor_input* cursor_input = composite->cursor_input;
+    if (shader->cursor_tex >= 0 || shader->cursor_size >= 0 || shader->cursor_hotspot >= 0) {
+      bind_cursor_image(pass, shader, cursor_input != NULL ? cursor_input->image : NULL);
+    }
+    if (cursor_input != NULL && cursor_input->count > 0) {
       fx_effect_shader_bind_uniform_data(
-          shader, "umbriel_pointer_path", FX_UNIFORM_VEC4, pointer_path->count, pointer_path->points,
-          sizeof(pointer_path->points)
+          shader, "umbriel_pointer_path", FX_UNIFORM_VEC4, cursor_input->count, cursor_input->points,
+          sizeof(cursor_input->points)
       );
     }
   }
@@ -278,6 +309,11 @@ void fx_effect_draw(
     fx_pass_mark_updated(pass, box, draw->clip);
   }
   fx_draw_quads(box, draw->clip, shader->position);
+  if (shader->kind == FX_EFFECT_CURSOR && shader->cursor_tex >= 0) {
+    glActiveTexture(GL_TEXTURE4);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    glActiveTexture(GL_TEXTURE0);
+  }
   if (shader->audio_tex >= 0) {
     glActiveTexture(GL_TEXTURE3);
     glBindTexture(GL_TEXTURE_2D, 0);

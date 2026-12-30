@@ -1,0 +1,6 @@
+# Include this file, then select [effects] cursor = "echo".
+# Increase the padding for cursors larger than 64 logical pixels.
+[effects.preset.echo]
+kind = "cursor"
+shader = "shader.glsl"
+radius = 64

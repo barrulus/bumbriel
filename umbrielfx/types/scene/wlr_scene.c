@@ -2838,6 +2838,7 @@ static bool scene_output_build_state(
       : NULL;
 
   if (output_effects != NULL) {
+    output_effects_update_cursor_image(output_effects);
     memcpy(render_data.audio, output_effects->audio, sizeof(render_data.audio));
   }
 

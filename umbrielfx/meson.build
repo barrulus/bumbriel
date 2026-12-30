@@ -433,6 +433,7 @@ if build_tests
     'in-place-shape',
     'corner-shape',
     'rounded-texture',
+    'cursor-image',
     'output-effects',
     'audio-spectrum',
   ]

@@ -189,10 +189,29 @@ static const char kBackdropSection[] =
 static const char kBackdropSuffix[] = "\nvoid main() { gl_FragColor = backdrop(v_texcoord); }\n";
 static const char kScreenSuffix[] = "\nvoid main() { gl_FragColor = screen(v_texcoord); }\n";
 // The cursor kind is in place too, so it needs the mask helper before its own uniform.
-static const char kCursorSection[] = "uniform vec2 umbriel_pointer;\n"
-                                     "uniform int umbriel_pointer_count;\n"
-                                     "uniform vec4 umbriel_pointer_history[8];\n"
-                                     "uniform vec4 umbriel_pointer_path[64];\n";
+static const char kCursorSection[] =
+    "uniform vec2 umbriel_pointer;\n"
+    "uniform int umbriel_pointer_count;\n"
+    "uniform vec4 umbriel_pointer_history[8];\n"
+    "uniform vec4 umbriel_pointer_path[64];\n"
+    "#define UMBRIEL_CURSOR_IMAGE 1\n"
+    "uniform sampler2D umbriel_cursor_image;\n"
+    "uniform vec2 umbriel_cursor_size;\n"
+    "uniform vec2 umbriel_cursor_hotspot;\n"
+    "uniform int umbriel_cursor_linear;\n"
+    "vec4 umbriel_sample_cursor(vec2 uv, vec2 at) {\n"
+    "  vec2 p = (uv - at) * umbriel_size + umbriel_cursor_hotspot;\n"
+    "  if (any(lessThan(p, vec2(0.0))) || any(greaterThanEqual(p, umbriel_cursor_size))) return vec4(0.0);\n"
+    "  vec4 c = texture2D(umbriel_cursor_image, p / umbriel_cursor_size);\n"
+    // linear_sdr_tf: WLR_COLOR_TRANSFER_FUNCTION_GAMMA22 (8), SRGB (1), or encoded (0).
+    // Decode straight RGB before premultiplying, as for untagged software cursors.
+    "  if (umbriel_cursor_linear == 8) {\n"
+    "    c.rgb = pow(c.rgb, vec3(2.2));\n"
+    "  } else if (umbriel_cursor_linear == 1) {\n"
+    "    c.rgb = mix(c.rgb / 12.92, pow((c.rgb + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), c.rgb));\n"
+    "  }\n"
+    "  return vec4(c.rgb * c.a, c.a);\n"
+    "}\n";
 static const char kCursorSuffix[] =
     "\nvoid main() { gl_FragColor = mix(umbriel_sample(v_texcoord), cursor(v_texcoord), umbriel_mask(v_texcoord)); }\n";
 
@@ -660,6 +679,12 @@ struct fx_effect_shader* fx_effect_shader_create(
   shader->size = glGetUniformLocation(shader->program, "umbriel_size");
   shader->scale = glGetUniformLocation(shader->program, "umbriel_scale");
   shader->expand = glGetUniformLocation(shader->program, "umbriel_expand");
+  if (kind == FX_EFFECT_CURSOR) {
+    shader->cursor_tex = glGetUniformLocation(shader->program, "umbriel_cursor_image");
+    shader->cursor_size = glGetUniformLocation(shader->program, "umbriel_cursor_size");
+    shader->cursor_hotspot = glGetUniformLocation(shader->program, "umbriel_cursor_hotspot");
+    shader->cursor_linear = glGetUniformLocation(shader->program, "umbriel_cursor_linear");
+  }
   cache_uniforms(shader, label);
   wlr_egl_restore_context(&previous);
   return shader;

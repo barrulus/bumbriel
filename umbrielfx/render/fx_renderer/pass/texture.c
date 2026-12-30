@@ -22,6 +22,7 @@
 #define FX_TRANSFER_FUNCTION_POWER 32
 #define FX_TRANSFER_FUNCTION_LUT 64
 #define FX_TRANSFER_FUNCTION_ICC_LUT 128
+#define FX_UNPREMULTIPLY 256
 
 struct fx_render_texture_options fx_render_texture_options_default(const struct wlr_render_texture_options* base) {
   struct fx_render_texture_options options = {
@@ -36,7 +37,7 @@ struct fx_render_texture_options fx_render_texture_options_default(const struct 
 
 static void draw_texture(
     struct fx_gles_render_pass* pass, const struct fx_render_texture_options* fx_options,
-    const pixman_region32_t* clip_region
+    const pixman_region32_t* clip_region, bool straight_alpha
 ) {
   const struct wlr_render_texture_options* options = &fx_options->base;
   struct fx_renderer* renderer = pass->buffer->renderer;
@@ -185,7 +186,8 @@ static void draw_texture(
   }
   const int lut_tf = source_icc ? FX_TRANSFER_FUNCTION_ICC_LUT : FX_TRANSFER_FUNCTION_LUT;
   const int decode_tf = source_power ? FX_TRANSFER_FUNCTION_POWER : source_lut != NULL ? lut_tf : 0;
-  glUniform1i(shader->source_tf, color_passthrough ? 0 : decode_tf != 0 ? decode_tf : (int)source_tf);
+  const int source = color_passthrough ? 0 : decode_tf != 0 ? decode_tf : (int)source_tf;
+  glUniform1i(shader->source_tf, straight_alpha ? FX_UNPREMULTIPLY : source);
   glUniform1f(shader->source_tf_power, source_power ? fx_options->transfer_function_power : 1.0F);
   // Set even without a LUT: GLES rejects a draw whose samplerExternalOES tex
   // and sampler2D source_lut share a unit.
@@ -282,9 +284,15 @@ static void collect_corners(
 }
 
 void fx_render_pass_add_texture(struct fx_gles_render_pass* pass, const struct fx_render_texture_options* fx_options) {
+  fx_render_pass_draw_texture(pass, fx_options, false);
+}
+
+bool fx_render_pass_draw_texture(
+    struct fx_gles_render_pass* pass, const struct fx_render_texture_options* fx_options, bool straight_alpha
+) {
   if (fx_get_texture(fx_options->base.texture)->capture_blocked) {
     pass->capture_blocked = true;
-    return;
+    return false;
   }
 
   // Wait once here: a rounded texture takes two draws.
@@ -293,19 +301,19 @@ void fx_render_pass_add_texture(struct fx_gles_render_pass* pass, const struct f
     int sync_file_fd =
         wlr_drm_syncobj_timeline_export_sync_file(fx_options->base.wait_timeline, fx_options->base.wait_point);
     if (sync_file_fd < 0) {
-      return;
+      return false;
     }
 
     EGLSyncKHR sync = wlr_egl_create_sync(egl, sync_file_fd);
     close(sync_file_fd);
     if (sync == EGL_NO_SYNC_KHR) {
-      return;
+      return false;
     }
 
     bool ok = wlr_egl_wait_sync(egl, sync);
     wlr_egl_destroy_sync(egl, sync);
     if (!ok) {
-      return;
+      return false;
     }
   }
 
@@ -361,13 +369,14 @@ void fx_render_pass_add_texture(struct fx_gles_render_pass* pass, const struct f
     plain_options.corners = (struct fx_corner_fradii){0};
     plain_options.clipped_region = (struct clipped_fregion){0};
     plain_options.sampling_clip_box = (struct wlr_fbox){0};
-    draw_texture(pass, &plain_options, &region);
+    draw_texture(pass, &plain_options, &region, straight_alpha);
   }
   if (!pixman_region32_empty(&corner_region)) {
-    draw_texture(pass, fx_options, &corner_region);
+    draw_texture(pass, fx_options, &corner_region, straight_alpha);
   }
   pixman_region32_fini(&corner_region);
   pixman_region32_fini(&region);
+  return true;
 }
 
 bool fx_render_pass_read_to_buffer(

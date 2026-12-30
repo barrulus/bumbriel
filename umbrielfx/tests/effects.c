@@ -7,6 +7,7 @@
 #include "render_fixture.h"
 #include "types/scene/effect_damage.h"
 #include "types/scene/live_blur_cache.h"
+#include "types/scene/output_effects.h"
 #include "types/scene/render.h"
 #include "types/scene/render_animation.h"
 #include "types/wlr_scene.h"
@@ -27,6 +28,7 @@
 
 #include <stdarg.h>
 #include <stdlib.h>
+#include <wlr/interfaces/wlr_buffer.h>
 #include <wlr/interfaces/wlr_ext_image_capture_source_v1.h>
 #include <wlr/util/log.h>
 #include <wlr/util/transform.h>
@@ -6277,6 +6279,201 @@ static bool test_audio_inputs(struct fixture* fixture) {
   return ok;
 }
 
+// A mutable client cursor with an unused left column to exercise source cropping.
+struct cursor_pixels {
+  struct wlr_buffer base;
+  uint32_t pixels[2][3];
+};
+
+static bool
+cursor_pixels_access(struct wlr_buffer* base, uint32_t flags, void** data, uint32_t* format, size_t* stride) {
+  struct cursor_pixels* pixels = wl_container_of(base, pixels, base);
+  *data = pixels->pixels;
+  *format = DRM_FORMAT_ARGB8888;
+  *stride = sizeof(pixels->pixels[0]);
+  return true;
+}
+
+static void cursor_pixels_done(struct wlr_buffer* base) {}
+
+static const struct wlr_buffer_impl cursor_pixels_impl = {
+    .destroy = cursor_pixels_done,
+    .begin_data_ptr_access = cursor_pixels_access,
+    .end_data_ptr_access = cursor_pixels_done,
+};
+
+static bool test_cursor_image(struct fixture* fixture) {
+  struct wlr_scene* scene = wlr_scene_create();
+  struct wlr_scene_output* output = wlr_scene_output_create(scene, fixture->output);
+  wlr_scene_rect_create(&scene->tree, TEST_WIDTH, TEST_HEIGHT, (float[]){0, 0, 0, 1});
+  struct fx_effect_shader* shader = fx_effect_shader_create(
+      fixture->renderer, FX_EFFECT_CURSOR,
+      "vec4 cursor(vec2 uv) {"
+      " if (umbriel_cursor_size.x == 0.0) return vec4(1.0);"
+      " if (uv.x < 0.1) return vec4(texture2D(umbriel_cursor_image, vec2(0.75, 0.25)).rgb, 1.0);"
+      " vec4 c = umbriel_sample_cursor(uv, umbriel_pointer_history[0].xy);"
+      " return c + umbriel_sample(uv) * (1.0 - c.a); }",
+      "cursor-image"
+  );
+  if (!check(fx_effect_shader_reads(shader, "umbriel_cursor_image"), "cursor image is an active input")) {
+    fx_effect_shader_unref(shader);
+    wlr_scene_node_destroy(&scene->tree.node);
+    return false;
+  }
+  bool ok = true;
+  wlr_scene_output_set_cursor_effect(output, shader, NULL, 3);
+  wlr_scene_output_set_effect_pointer(output, 4, 4, true);
+  wlr_scene_output_set_effect_pointer(output, 12, 12, true);
+  struct wlr_output_state state;
+  uint8_t pixel[4];
+  struct wlr_buffer* frame = fixture_render_scene(fixture, output, &state);
+  ok &= check(frame != NULL, "render before first cursor")
+      && fixture_read_pixel(fixture, frame, 4, 4, pixel)
+      && is_colour(pixel, 255, 255, 255, "zero size selects fallback");
+  wlr_buffer_unlock(frame);
+  wlr_output_state_finish(&state);
+
+  struct cursor_pixels pixels = {.pixels = {{0, 0xff00ff00, 0x80800000}, {0, 0xff0000ff, 0xff808080}}};
+  wlr_buffer_init(&pixels.base, &cursor_pixels_impl, 3, 2);
+  struct wlr_output_cursor sprite = {
+      .output = fixture->output,
+      .x = 12,
+      .y = 12,
+      .width = 2,
+      .height = 2,
+      .visible = true,
+      .enabled = true,
+      .hotspot_x = 1,
+      .src_box = {1, 0, 2, 2},
+      .texture = wlr_texture_from_buffer(fixture->renderer, &pixels.base),
+  };
+  if (!check(sprite.texture != NULL, "create client cursor texture")) {
+    wlr_buffer_drop(&pixels.base);
+    fx_effect_shader_unref(shader);
+    wlr_scene_node_destroy(&scene->tree.node);
+    return false;
+  }
+  wl_list_insert(&fixture->output->cursors, &sprite.link);
+  // Stand in for a plane without a scanout buffer. No readback or software lock is needed.
+  fixture->output->hardware_cursor = &sprite;
+  frame = fixture_render_scene(fixture, output, &state);
+  ok &= check(frame != NULL, "render with plane cursor")
+      && fixture_read_pixel(fixture, frame, 3, 4, pixel)
+      && is_colour(pixel, 0, 255, 0, "cropped top left at hotspot offset")
+      && fixture_read_pixel(fixture, frame, 4, 4, pixel)
+      && is_colour(pixel, 128, 0, 0, "helper premultiplies once")
+      && fixture_read_pixel(fixture, frame, 1, 4, pixel)
+      && is_colour(pixel, 255, 0, 0, "raw sampler is straight alpha")
+      && fixture_read_pixel(fixture, frame, 3, 5, pixel)
+      && is_colour(pixel, 0, 0, 255, "cursor coordinates increase down")
+      && fixture_read_pixel(fixture, frame, 5, 4, pixel)
+      && is_colour(pixel, 0, 0, 0, "outside is transparent")
+      && fixture_read_pixel(fixture, frame, 11, 12, pixel)
+      && is_colour(pixel, 0, 0, 0, "hardware cursor stays separate");
+  ok &= check(
+      fixture->output->hardware_cursor == &sprite && fixture->output->software_cursor_locks == 0,
+      "sampling preserves the cursor plane"
+  );
+  wlr_buffer_unlock(frame);
+  wlr_output_state_finish(&state);
+
+  struct scene_output_effects* effects = scene_output_effects_get(output, false);
+  struct wlr_texture* cached = effects->cursor_image.image.texture;
+  sprite.width = 1025;
+  sprite.hotspot_x = 30;
+  output_effects_update_cursor_image(effects);
+  ok &= check(
+      effects->cursor_image.image.texture == cached && effects->cursor_image.image.hotspot[0] == 1,
+      "an oversized replacement preserves the old image and hotspot"
+  );
+  sprite.width = 2;
+  sprite.hotspot_x = 1;
+  fixture->output->hardware_cursor = NULL;
+  sprite.x = 11;
+  wlr_scene_output_set_effect_pointer(output, 11, 12, true);
+  struct wlr_color_transform* transform =
+      wlr_color_transform_init_linear_to_inverse_eotf(WLR_COLOR_TRANSFER_FUNCTION_SRGB);
+  frame = fixture_render_scene_with_options(
+      fixture, output, &state, (struct wlr_scene_output_state_options){.color_transform = transform}
+  );
+  ok &= check(
+            frame != NULL && cached != NULL && cached == effects->cursor_image.image.texture,
+            "motion reuses the snapshot across software and hardware paths"
+        )
+      && fixture_read_pixel(fixture, frame, 4, 5, pixel)
+      && is_colour(pixel, 128, 128, 128, "linear pass decodes cursor RGB")
+      && fixture_read_pixel(fixture, frame, 10, 12, pixel)
+      && is_colour(pixel, 0, 255, 0, "software cursor is untouched");
+  scene_output_acknowledge_damage(output, &state);
+  wlr_color_transform_unref(transform);
+  wlr_buffer_unlock(frame);
+  wlr_output_state_finish(&state);
+
+  pixels.pixels[0][2] = 0xff00ffff;
+  pixman_region32_t damage;
+  pixman_region32_init_rect(&damage, 2, 0, 1, 1);
+  ok &= check(wlr_texture_update_from_buffer(sprite.texture, &pixels.base, &damage), "client reuses its texture");
+  pixman_region32_fini(&damage);
+  output_effects_update_cursor_image(effects);
+  ok &= check(
+      pixman_region32_contains_point(&output->pending_commit_damage, 4, 4, NULL)
+          && !pixman_region32_contains_point(&output->pending_commit_damage, 0, 0, NULL),
+      "only the path box is damaged"
+  );
+  frame = fixture_render_scene(fixture, output, &state);
+  ok &= check(
+            frame != NULL && pixman_region32_contains_point(&state.damage, 4, 4, NULL),
+            "a stationary image update damages the old stamp"
+        )
+      && fixture_read_pixel(fixture, frame, 4, 4, pixel)
+      && is_colour(pixel, 0, 255, 255, "client upload replaces the image");
+  wlr_buffer_unlock(frame);
+  wlr_output_state_finish(&state);
+
+  fixture->output->scale = 2;
+  frame = render_transformed(fixture, output, 2, WL_OUTPUT_TRANSFORM_90);
+  ok &= check(
+            frame != NULL && effects->cursor_image.image.size[0] == 1 && effects->cursor_image.image.hotspot[0] == 0.5f,
+            "cursor geometry uses logical pixels"
+        )
+      && read_logical(fixture, frame, WL_OUTPUT_TRANSFORM_90, 3.75f, 4.25f, pixel)
+      && is_colour(pixel, 0, 255, 0, "scale and rotation keep hotspot alignment");
+  wlr_buffer_unlock(frame);
+  sprite.enabled = false;
+  wlr_texture_destroy(sprite.texture);
+  sprite.texture = NULL;
+  wlr_scene_output_set_effect_pointer(output, 4, 4, false);
+  wlr_scene_output_set_effect_pointer(output, 4, 4, true);
+  frame = fixture_render_scene(fixture, output, &state);
+  ok &= check(frame != NULL, "render after cursor is cleared")
+      && fixture_read_pixel(fixture, frame, 8, 8, pixel)
+      && is_colour(pixel, 0, 255, 255, "last image outlives its source");
+  wlr_buffer_unlock(frame);
+  wlr_output_state_finish(&state);
+  fixture->output->scale = 1;
+  struct fx_effect_shader* metadata = fx_effect_shader_create(
+      fixture->renderer, FX_EFFECT_CURSOR, "vec4 cursor(vec2 uv) { return vec4(umbriel_cursor_size, 0.0, 1.0); }",
+      "cursor-size"
+  );
+  wlr_scene_output_set_cursor_effect(output, metadata, NULL, 3);
+  ok &= check(effects->cursor_image.image.texture == NULL, "detaching the reader releases the copy");
+  sprite.enabled = true;
+  sprite.texture = wlr_texture_from_buffer(fixture->renderer, &pixels.base);
+  wlr_scene_output_set_effect_pointer(output, 4, 4, true);
+  output_effects_update_cursor_image(effects);
+  ok &= check(
+      effects->cursor_image.image.texture == NULL && effects->cursor_image.image.size[0] == 2,
+      "reading geometry alone makes no copy"
+  );
+  fx_effect_shader_unref(metadata);
+  wl_list_remove(&sprite.link);
+  wlr_texture_destroy(sprite.texture);
+  wlr_buffer_drop(&pixels.base);
+  fx_effect_shader_unref(shader);
+  wlr_scene_node_destroy(&scene->tree.node);
+  return ok;
+}
+
 // A screen program shades the whole output after the scene and a cursor program
 // the square around the pointer after it. A hidden pointer drops the cursor
 // effect, captures exclude both, motion damages only the two squares, and a
@@ -7625,6 +7822,8 @@ int main(int argc, char* argv[]) {
     ok = test_repeat_frame_keeps_scratch(&fixture);
   } else if (strcmp(argv[1], "audio-spectrum") == 0) {
     ok = test_audio_spectrum(&fixture);
+  } else if (strcmp(argv[1], "cursor-image") == 0) {
+    ok = test_cursor_image(&fixture);
   } else if (strcmp(argv[1], "output-effects") == 0) {
     ok = test_output_effects(&fixture);
     ok &= test_audio_inputs(&fixture);

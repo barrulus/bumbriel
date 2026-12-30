@@ -96,7 +96,9 @@ static bool fx_texture_update_from_buffer(
   wlr_egl_restore_context(&prev_ctx);
 
   wlr_buffer_end_data_ptr_access(buffer);
-
+  if (rects_len > 0) {
+    texture->cursor_serial = 0;
+  }
   return true;
 }
 

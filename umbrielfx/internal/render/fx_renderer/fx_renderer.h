@@ -161,6 +161,8 @@ struct fx_texture {
   struct wlr_texture wlr_texture;
   struct fx_renderer* fx_renderer;
   struct wl_list link; // fx_renderer.textures
+  // Assigned lazily when sampled as a cursor. In-place uploads invalidate it.
+  uint64_t cursor_serial;
 
   GLuint target;
 
@@ -334,6 +336,7 @@ struct fx_renderer {
       effect_light_linear, effect_light_emission, effect_light_source_linear, effect_light_threshold,
       effect_light_source_region;
 
+  uint64_t cursor_serial;
   struct wl_list buffers;           // fx_framebuffer.link
   struct wl_list textures;          // fx_texture.link
   struct wl_list offscreen_buffers; // fx_offscreen_buffers.link
