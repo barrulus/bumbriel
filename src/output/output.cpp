@@ -97,17 +97,22 @@ namespace umbriel {
     }
   }
 
-  void Output::start(bool enabled, const GreeterHead* greeter) {
+  void Output::start(bool enabled, const GreeterHead* greeter, bool dpmsOff) {
     applyDirectScanoutConfig();
     m_boundary.start();
     m_cursorPlane.applyConfig();
     setDesktopEnabled(enabled);
+    setDpmsOff(dpmsOff);
+    if (dpmsOff) {
+      kLog.info("output '{}': staying powered off across reconnect", wlr()->name);
+    }
     if (enabled && greeter != nullptr && greeter->deferFirstFrame(*wlr(), m_settings.position())) {
       m_boundary.awaitLayout();
     } else if (applyConfigured(true) == ConfiguredState::Result::Failed) {
       // Do not advertise a logical output whose initial backend enable failed.
       // Keeping it disabled lets a later output-enable action retry the commit.
       setDesktopEnabled(false);
+      setDpmsOff(false);
     }
     m_color.syncScene();
     if (desktopEnabled()) {

@@ -91,7 +91,7 @@ namespace umbriel {
 
     // Lights the output for the first time and puts it on the desktop, or keeps it off. `greeter` is its place in the
     // saved layout of a login session.
-    void start(bool enabled, const GreeterHead* greeter);
+    void start(bool enabled, const GreeterHead* greeter, bool dpmsOff);
     // Every head of a login session is placed, or `applied` is false and each falls back to its own mode.
     void finishGreeterLayout(bool applied);
 

@@ -216,7 +216,9 @@ namespace umbriel {
     Output& output = *created;
     const std::optional<GreeterHead> greeter =
         m_greeterLayout ? matchGreeterHead(*m_greeterLayout, output.identity(), wlr) : std::nullopt;
-    output.start(initialEnabled(output), greeter ? &*greeter : nullptr);
+    const bool enabled = initialEnabled(output);
+    const bool hold = m_dpmsHold.take(output.identity(), OutputDpmsHold::Clock::now());
+    output.start(enabled, greeter ? &*greeter : nullptr, enabled && hold);
     m_hooks.started(output);
     m_outputs.push_back(std::move(created));
     if (m_greeterLayout && m_greeterPlaced) {
@@ -230,6 +232,9 @@ namespace umbriel {
   }
 
   void OutputTopology::remove(Output& output) {
+    if (output.dpmsOff() && !m_session.state.stopping()) {
+      m_dpmsHold.remember(output.identity(), OutputDpmsHold::Clock::now());
+    }
     const bool hadRuntimeEffect = output.effects().screenSlot().runtimeSelector.has_value();
     m_hooks.leaving(output);
     m_scene.effects.removeOutput(&output);

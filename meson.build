@@ -949,6 +949,7 @@ pure_sources = files(
   'src/layout/stacking.cpp',
   'src/output/direction.cpp',
   'src/core/output_identity.cpp',
+  'src/output/dpms_hold.cpp',
   'src/output/greeter_layout.cpp',
   'src/output/enable_overrides.cpp',
   'src/output/format_sequence.cpp',

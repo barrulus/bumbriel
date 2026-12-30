@@ -1,9 +1,9 @@
 #pragma once
-
 #include "config/value_parse.h"
 #include "core/session_context.h"
 #include "focus/desktop.h"
 #include "output/connector_hdr_state.h"
+#include "output/dpms_hold.h"
 #include "output/enable_overrides.h"
 #include "output/greeter_layout.h"
 #include "output/output_preview.h"
@@ -135,6 +135,7 @@ namespace umbriel {
     // backend object recreation, without transferring a choice between
     // different identified monitors. An output-policy config reload clears
     // them.
+    OutputDpmsHold m_dpmsHold;
     OutputEnableOverrides m_enableOverrides;
     ConnectorHdrState m_connectorHdrState;
     std::optional<GreeterLayout> m_greeterLayout;
