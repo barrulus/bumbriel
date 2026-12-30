@@ -39,6 +39,7 @@ Bundled presets:
 | `glow`         | cursor    | `[effects] cursor = "glow"`                                                                                                                |
 | `trail`        | cursor    | Noctalia-inspired purple, lavender and moon-yellow motion tail; include `cursor/trail/effect.toml`, then set `[effects] cursor = "trail"`. |
 | `trail-path`   | cursor    | Two-second curved tail coloured along its length; include `cursor/trail-path/effect.toml`, then set `[effects] cursor = "trail-path"`.     |
+| `echo`         | cursor    | Fading copies of the current pointer. Include `cursor/echo/effect.toml`, then set `[effects] cursor = "echo"`.                             |
 
 [Capture protection](window-rules-behavior.md#hide-a-window-from-screenshots) always omits protected windows, regardless of `effects.in_capture`.
 
@@ -308,6 +309,16 @@ Animations add `umbriel_progress`, `umbriel_clamped_progress`, `umbriel_linear_p
 For a longer tail, read `umbriel_pointer_path[64]` instead of `umbriel_pointer_history`. This opts into a two-second history with up to 64 samples at the same approximate 32 ms spacing. `umbriel_pointer_count` reports the active path length. The fourth component is a stable birth phase in seconds (wrapping every 60 seconds), useful for retaining a sample's colour and particle seed. Positions and ages have the same units as short history. Long paths follow the same expiry, damage, frame gating and reset rules.
 
 The bundled `trail` uses a fixed Noctalia-inspired palette, independent of the desktop theme. Its colours can be edited in `cursor/trail/shader.glsl`. Both `trail` and `trail-path` draw a Catmull-Rom curve through the samples, so fast circles stay round; `trail-path` reads `umbriel_pointer_path` and is the starting point for longer tails.
+
+### Cursor image
+
+Cursor shaders can stamp the current themed or client-provided cursor at earlier positions. The bundled [echo shader](../../examples/effects/cursor/echo/shader.glsl) skips the newest sample because the compositor draws the real cursor there.
+
+- `umbriel_sample_cursor(vec2 uv, vec2 at)` places the hotspot at `at` in the same coordinates as `umbriel_pointer`. It returns premultiplied RGBA in the same colour space as `umbriel_sample`, with transparent black outside the image or before the first image arrives.
+- `umbriel_cursor_size` and `umbriel_cursor_hotspot` are `vec2` values in logical pixels. The hotspot is measured from the top left. Both values start at zero. Choose a `radius` large enough to fit the whole image around the hotspot.
+- `umbriel_cursor_image` is the raw `sampler2D` with straight alpha, SDR-encoded RGB and the origin at the top left. Check `umbriel_cursor_size.x > 0.0` before sampling it directly. Use `#ifdef UMBRIEL_CURSOR_IMAGE` to guard these inputs on older builds.
+
+Each output keeps one copy only while the selected shader samples the image. Motion reuses it. A shape change updates the entire trail, including earlier samples. Clearing the cursor or failing to copy it (for example, if either dimension exceeds 1024 physical pixels) preserves the last successful image and hotspot. Hiding the pointer still hides the effect and clears motion history. Sampling leaves the hardware cursor available. As with other cursor effects, `in_capture` controls whether recordings include the trail.
 
 ### Audio input
 

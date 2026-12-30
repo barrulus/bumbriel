@@ -41,6 +41,7 @@ struct fx_effect_shader {
   GLint proj, tex_proj, position, tex, sample_matrix;
   GLint previous_tex, previous_sample_matrix;
   GLint incoming_tex, audio_tex;
+  GLint cursor_tex, cursor_size, cursor_hotspot, cursor_linear;
   GLint blurred_tex, blurred_sample_matrix, backdrop_bounds, blurred_bounds;
   GLint raw_tex, raw_sample_matrix, apply_mask;
   int backdrop_radius, backdrop_passes, backdrop_padding;
@@ -113,8 +114,14 @@ void fx_render_pass_add_effect_light(
     const struct wlr_box* box, const pixman_region32_t* clip
 );
 
-// Long cursor paths are dedicated draw inputs, not generic per-node uniforms.
-struct fx_cursor_path {
+struct fx_cursor_image {
+  struct wlr_texture* texture;
+  float size[2], hotspot[2]; // logical pixels
+};
+
+// Cursor data is local to this draw, including the output's last good image.
+struct fx_cursor_input {
+  const struct fx_cursor_image* image;
   unsigned count;
   float points[64][4]; // uv, age seconds, stable birth phase
 };
@@ -140,7 +147,7 @@ struct fx_effect_composite {
   unsigned role;                             // selects the history: 0 display, 1 unfiltered capture
   const float* corner_radius;                // tl, tr, br, bl logical px for umbriel_corner_radius; may be NULL
   const float* pointer;                      // umbriel_pointer, uv in the drawn box; NULL unless a cursor kind
-  const struct fx_cursor_path* pointer_path;
+  const struct fx_cursor_input* cursor_input;
   const float* audio; // bands followed by availability; NULL supplies zero
   // The inputs of a result that may be kept in the history entry, so a later
   // frame with the same inputs draws it without the capture and program. NULL

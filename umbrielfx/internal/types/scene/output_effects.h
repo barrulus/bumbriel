@@ -1,7 +1,16 @@
 #ifndef TYPES_SCENE_OUTPUT_EFFECTS_H
 #define TYPES_SCENE_OUTPUT_EFFECTS_H
 
+#include "render/fx_renderer/effect.h"
 #include "types/scene/render.h"
+
+struct scene_cursor_image {
+  struct fx_cursor_image image;
+  struct wl_listener renderer_destroy;
+  uint64_t serial, wait_point;
+  struct wlr_fbox src_box;
+  enum wl_output_transform transform;
+};
 
 struct scene_output_effects {
   struct wlr_addon addon;
@@ -16,6 +25,7 @@ struct scene_output_effects {
   struct fx_effect_shader* cursor;
   struct fx_animation_parameters cursor_parameters;
   struct fx_animation_history cursor_history;
+  struct scene_cursor_image cursor_image;
   int cursor_radius;
   uint64_t motion_time;
   unsigned motion_count;
@@ -37,6 +47,8 @@ struct scene_output_effects* scene_output_effects_get(struct wlr_scene_output* o
 void scene_reset_capture_histories(struct wlr_scene* scene, struct wlr_output* output);
 
 struct wlr_box output_effects_cursor_box(const struct scene_output_effects* effects, int width, int height);
+
+void output_effects_update_cursor_image(struct scene_output_effects* effects);
 
 bool output_effects_active(const struct scene_output_effects* effects);
 

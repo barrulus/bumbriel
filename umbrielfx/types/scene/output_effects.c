@@ -3,6 +3,7 @@
 #include "render/fx_renderer/fx_renderer.h"
 #include "types/scene/effect_damage.h"
 #include "types/scene/effects.h"
+#include "types/scene/render_capture.h"
 #include "types/wlr_scene.h"
 #include "umbrielfx/render/pass.h"
 #include "umbrielfx/types/wlr_scene.h"
@@ -35,8 +36,22 @@ void output_effects_release_capture(struct wlr_scene_output* scene_output) {
   } while (released);
 }
 
+static void cursor_image_reset(struct scene_cursor_image* cache) {
+  if (cache->image.texture != NULL) {
+    wl_list_remove(&cache->renderer_destroy.link);
+    wlr_texture_destroy(cache->image.texture);
+  }
+  *cache = (struct scene_cursor_image){0};
+}
+
+static void cursor_image_renderer_destroy(struct wl_listener* listener, void* data) {
+  struct scene_cursor_image* cache = wl_container_of(listener, cache, renderer_destroy);
+  cursor_image_reset(cache);
+}
+
 static void scene_output_effects_destroy(struct wlr_addon* addon) {
   struct scene_output_effects* effects = wl_container_of(addon, effects, addon);
+  cursor_image_reset(&effects->cursor_image);
   output_effects_release_capture(effects->output);
   effects->output->output_effects_configured = false;
   fx_effect_shader_unref(effects->screen);
@@ -203,6 +218,94 @@ static void output_effects_damage_cursor(struct scene_output_effects* effects) {
   pixman_region32_fini(&damage);
 }
 
+static bool cursor_image_matches(const struct scene_cursor_image* cache, const struct wlr_output_cursor* cursor) {
+  const struct wlr_texture* texture = cache->image.texture;
+  return texture != NULL
+      && texture->width == cursor->width
+      && texture->height == cursor->height
+      && cache->serial == fx_get_texture(cursor->texture)->cursor_serial
+      && cache->wait_point == cursor->wait_point
+      && cache->transform == cursor->transform
+      && wlr_fbox_equal(&cache->src_box, &cursor->src_box);
+}
+
+// Keep the old copy and geometry together until the replacement is usable.
+static bool cursor_image_replace(struct scene_cursor_image* cache, struct wlr_output_cursor* cursor) {
+  struct wlr_buffer* buffer = scene_cursor_snapshot(cursor, true);
+  if (buffer == NULL) {
+    return false;
+  }
+  struct wlr_renderer* renderer = cursor->output->renderer;
+  struct wlr_texture* texture = wlr_texture_from_buffer(renderer, buffer);
+  wlr_buffer_drop(buffer);
+  if (texture == NULL) {
+    return false;
+  }
+  if (fx_get_texture(texture)->target != GL_TEXTURE_2D) {
+    wlr_texture_destroy(texture);
+    return false;
+  }
+
+  // Addresses can be reused and wl_shm uploads can change a texture in place.
+  // Only tag a source once a shader has actually sampled it.
+  struct fx_texture* source = fx_get_texture(cursor->texture);
+  if (source->cursor_serial == 0) {
+    source->cursor_serial = ++source->fx_renderer->cursor_serial;
+  }
+  cursor_image_reset(cache);
+  cache->image.texture = texture;
+  cache->renderer_destroy.notify = cursor_image_renderer_destroy;
+  wl_signal_add(&renderer->events.destroy, &cache->renderer_destroy);
+  cache->serial = source->cursor_serial;
+  cache->wait_point = cursor->wait_point;
+  cache->transform = cursor->transform;
+  cache->src_box = cursor->src_box;
+  return true;
+}
+
+// Sample once before damage is consumed, outside any output render pass. A
+// hardware plane and a software cursor both retain the original texture here.
+// No source texture or client buffer is held across frames.
+void output_effects_update_cursor_image(struct scene_output_effects* effects) {
+  const struct fx_effect_shader* shader = effects->cursor;
+  if (!effects->pointer_visible
+      || shader == NULL
+      || shader->renderer == NULL
+      || (shader->cursor_tex < 0 && shader->cursor_size < 0 && shader->cursor_hotspot < 0)) {
+    return;
+  }
+  struct wlr_output* output = effects->output->output;
+  struct scene_cursor_image* cache = &effects->cursor_image;
+  struct wlr_output_cursor* cursor;
+  wl_list_for_each(cursor, &output->cursors, link) {
+    if (!cursor->enabled
+        || !cursor->visible
+        || cursor->texture == NULL
+        || cursor->texture->renderer != output->renderer
+        || !wlr_texture_is_fx(cursor->texture)) {
+      continue;
+    }
+    struct fx_cursor_image* image = &cache->image;
+    const float scale = output->scale;
+    const float size[] = {cursor->width / scale, cursor->height / scale};
+    const float hotspot[] = {cursor->hotspot_x / scale, cursor->hotspot_y / scale};
+    const bool geometry_changed =
+        memcmp(image->size, size, sizeof(size)) != 0 || memcmp(image->hotspot, hotspot, sizeof(hotspot)) != 0;
+    if (shader->cursor_tex >= 0 && !cursor_image_matches(cache, cursor)) {
+      if (!cursor_image_replace(cache, cursor)) {
+        return;
+      }
+    } else if (!geometry_changed) {
+      return;
+    }
+    memcpy(image->size, size, sizeof(size));
+    memcpy(image->hotspot, hotspot, sizeof(hotspot));
+    output_effects_damage_cursor(effects);
+    return;
+  }
+  // Hidden or cleared: keep the last successful image and its geometry together.
+}
+
 bool wlr_scene_output_cursor_motion_active(struct wlr_scene_output* output) {
   struct scene_output_effects* effects = scene_output_effects_get(output, false);
   return effects != NULL && effects->pointer_visible && effects->motion_count > 0;
@@ -276,6 +379,10 @@ void wlr_scene_output_set_cursor_effect(
   output_effects_damage_cursor(effects);
   // Pointer updates are dropped without a program, so a new one waits for the next push.
   if (effects->cursor != shader) {
+    // A metadata-only program can leave a nonzero size with no texture.
+    if (shader == NULL || shader->cursor_tex < 0 || effects->cursor_image.image.texture == NULL) {
+      cursor_image_reset(&effects->cursor_image);
+    }
     fx_animation_history_reset(&effects->cursor_history);
     effects->pointer_visible = false;
     effects->motion_count = 0;
@@ -422,7 +529,7 @@ bool scene_entries_classify_effects(
 static void render_output_effect(
     struct fx_effect_shader* shader, const struct fx_animation_parameters* parameters,
     struct fx_animation_history* history, const struct wlr_box* logical_box, const float* pointer,
-    const struct fx_cursor_path* pointer_path, const struct render_data* data
+    const struct fx_cursor_input* cursor_input, const struct render_data* data
 ) {
   struct fx_gles_render_pass* pass = fx_get_render_pass(data->render_pass);
   if (shader == NULL || shader->renderer != pass->buffer->renderer) {
@@ -447,7 +554,7 @@ static void render_output_effect(
       .update_history = true,
       .role = data->effect_capture ? 1 : 0,
       .pointer = pointer,
-      .pointer_path = pointer_path,
+      .cursor_input = cursor_input,
   };
   fx_render_pass_effect_in_place(pass, &composite);
 }
@@ -472,7 +579,7 @@ void render_output_effects(struct scene_output_effects* effects, const struct re
   struct fx_animation_parameters parameters = effects->cursor_parameters;
   struct fx_uniform* count = fx_parameters_add_uniform(&parameters, "umbriel_pointer_count", FX_UNIFORM_INT, 1);
   struct fx_uniform* history = fx_parameters_add_uniform(&parameters, "umbriel_pointer_history", FX_UNIFORM_VEC4, 8);
-  struct fx_cursor_path path = {.count = effects->motion_count};
+  struct fx_cursor_input path = {.image = &effects->cursor_image.image, .count = effects->motion_count};
   if (count != NULL && history != NULL) {
     count->ints[0] = effects->motion_count;
     for (unsigned i = 0; i < effects->motion_count; ++i) {

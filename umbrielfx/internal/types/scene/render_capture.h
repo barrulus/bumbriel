@@ -3,6 +3,10 @@
 
 #include "types/scene/render.h"
 
+struct wlr_output_cursor;
+
+struct wlr_buffer* scene_cursor_snapshot(struct wlr_output_cursor* cursor, bool straight_alpha);
+
 void scene_capture_extents(struct wlr_scene_node* node, struct wlr_box* box);
 
 void reset_capture_outputs(struct wlr_scene_node* node, struct wlr_scene_output* output);

@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
 # harness: outputs=2
+# harness: xcursor-theme=true
 # Shipped trail: curved path, finite fade, idle frames and output crossing.
 set -euo pipefail
 readonly IMAGE="$UMBRIEL_RUNTIME_DIR/trail.png"
 cat >> "$UMBRIEL_CONFIG" <<TOML
 [include]
-files = ["$UMBRIEL_REPO/examples/effects/cursor/trail/effect.toml"]
+files = ["$UMBRIEL_REPO/examples/effects/cursor/trail/effect.toml",
+         "$UMBRIEL_REPO/examples/effects/cursor/echo/effect.toml"]
 [effects]
 cursor = "trail"
 in_capture = true
@@ -50,3 +52,25 @@ grim -s 1 -o HEADLESS-1 "$IMAGE"
 read -r r g b < <("$UMBRIEL_PIXEL_PROBE" "$IMAGE" pixel 700 400)
 (( r < 15 && g < 15 && b < 15 )) || { echo 'output crossing left a tail'; exit 1; }
 echo 'trail path, expiry, idle frame gating and output crossing verified'
+
+# Compare a fresh echo with the actual themed cursor, including its hotspot.
+"$UMBRIEL" clock-freeze > /dev/null
+"$UMBRIEL" msg effect-cursor-set echo > /dev/null
+move 300 300
+"$UMBRIEL" settle > /dev/null
+grim -c -s 1 -o HEADLESS-1 "$IMAGE"
+advance 32
+move 400 300
+"$UMBRIEL" settle > /dev/null
+readonly ECHO="$UMBRIEL_RUNTIME_DIR/echo.png"
+grim -c -s 1 -o HEADLESS-1 "$ECHO"
+read -r _ changed < <("$UMBRIEL_PIXEL_PROBE" "$IMAGE" diff "$ECHO" 16x16+292+292)
+(( changed == 0 )) || { echo "cursor echo differs from the themed pointer in $changed pixels"; exit 1; }
+read -r r g b < <("$UMBRIEL_PIXEL_PROBE" "$ECHO" pixel 299 299)
+(( r > 240 && g > 240 && b > 240 )) || { echo 'missing themed cursor echo'; exit 1; }
+advance 310
+"$UMBRIEL" settle > /dev/null
+grim -c -s 1 -o HEADLESS-1 "$ECHO"
+read -r r g b < <("$UMBRIEL_PIXEL_PROBE" "$ECHO" pixel 299 299)
+(( r < 15 && g < 15 && b < 15 )) || { echo 'expired echo left pixels'; exit 1; }
+echo 'echo matches the themed cursor and fades away'

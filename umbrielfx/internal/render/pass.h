@@ -10,6 +10,12 @@
 
 struct fx_render_texture_options fx_render_texture_options_default(const struct wlr_render_texture_options* base);
 
+// A snapshot must fail if the source cannot be sampled. Straight alpha is
+// only for unblended copies into a cursor shader's private texture.
+bool fx_render_pass_draw_texture(
+    struct fx_gles_render_pass* pass, const struct fx_render_texture_options* options, bool straight_alpha
+);
+
 struct fx_render_rect_options fx_render_rect_options_default(const struct wlr_render_rect_options* base);
 
 // Opens a pass on `buffer` in the current context. Submitting the pass restores `prev_ctx`; when this returns NULL

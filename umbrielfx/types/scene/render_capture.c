@@ -2,6 +2,7 @@
 
 #include "render/fx_renderer/effect.h"
 #include "render/fx_renderer/fx_renderer.h"
+#include "render/pass.h"
 #include "types/scene/background.h"
 #include "types/scene/blur_damage.h"
 #include "types/scene/effects.h"
@@ -300,6 +301,10 @@ struct wlr_buffer* umbrielfx_scene_snapshot(
 }
 
 struct wlr_buffer* umbrielfx_cursor_snapshot(struct wlr_output_cursor* cursor) {
+  return scene_cursor_snapshot(cursor, false);
+}
+
+struct wlr_buffer* scene_cursor_snapshot(struct wlr_output_cursor* cursor, bool straight_alpha) {
   struct wlr_output* output = cursor->output;
   if (!cursor->enabled
       || !cursor->visible
@@ -334,8 +339,9 @@ struct wlr_buffer* umbrielfx_cursor_snapshot(struct wlr_output_cursor* cursor) {
       .wait_timeline = cursor->wait_timeline,
       .wait_point = cursor->wait_point,
   };
-  wlr_render_pass_add_texture(pass, &options);
-  if (!wlr_render_pass_submit(pass)) {
+  const struct fx_render_texture_options copy = fx_render_texture_options_default(&options);
+  const bool copied = fx_render_pass_draw_texture(fx_get_render_pass(pass), &copy, straight_alpha);
+  if (!wlr_render_pass_submit(pass) || !copied) {
     wlr_buffer_drop(buffer);
     return NULL;
   }

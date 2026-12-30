@@ -49,6 +49,7 @@ uniform float source_lut_dim;
 #define TRANSFER_FUNCTION_POWER 32
 #define TRANSFER_FUNCTION_LUT 64
 #define TRANSFER_FUNCTION_ICC_LUT 128
+#define UNPREMULTIPLY 256
 
 vec3 sample_icc_lut(sampler2D table, float dim, vec3 rgb);
 
@@ -165,6 +166,9 @@ vec4 convert_color(vec4 color) {
 
   float color_alpha = color.a;
   vec3 rgb = color_alpha == 0.0 ? vec3(0.0) : color.rgb / color_alpha;
+  if (source_tf == UNPREMULTIPLY) {
+    return vec4(rgb, color_alpha);
+  }
   // Extended-linear negative channels carry colors outside the source gamut.
   // Preserve them through the primary conversion and linear blend buffer.
   if (source_tf != TRANSFER_FUNCTION_EXT_LINEAR) {
