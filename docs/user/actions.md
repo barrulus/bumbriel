@@ -1,6 +1,6 @@
 # Actions
 
-Actions are the compositor's verbs. Bind one under `[keybinds]`, attach it to a [hot corner](keybinds.md#hot-corners), or run it with `umbriel msg <action>`. `umbriel msg --help` prints this same list, with the same wording and the same grouping. See [Keybinds](keybinds.md) for chord syntax, [IPC](ipc.md#actions) for the typed request programs send instead of words, and the [event stream](ipc.md#event-stream) that reports what an action changed.
+Actions are the compositor's verbs. Bind one under `[keybinds]`, attach it to a [hot corner](keybinds.md#hot-corners) or [hot edge](keybinds.md#hot-edges), or run it with `umbriel msg <action>`. `umbriel msg --help` prints this same list, with the same wording and the same grouping. See [Keybinds](keybinds.md) for chord syntax, [IPC](ipc.md#actions) for the typed request programs send instead of words, and the [event stream](ipc.md#event-stream) that reports what an action changed.
 
 ## Argument forms
 
@@ -27,6 +27,8 @@ Arguments follow the action name as separate words. On the command line each wor
 | `[skip-confirmation]`                                              | `session-quit` only: quit without the on-screen confirmation                                                                                                                                                                                                         |
 | `<anchor> <x> <y> [--window <window-id>]`                          | `window-move-to` only: an anchor from [Float, size, and position](window-rules-placement.md#float-size-and-position) and signed offsets in logical pixels. Right and bottom anchors measure inward from those edges; the result is kept inside the usable area       |
 | `<delta-x> <delta-y> [--window <window-id>]`                       | `window-move-by` only: signed offsets in logical pixels from the current position, kept inside the usable area                                                                                                                                                       |
+| `<opacity\|reset> [--window <window-id>]`                          | `window-set-opacity` only: opacity in `0.0` to `1.0`, or `reset` to return to the window rules. The value overrides window rules until reset or the window closes                                                                                                    |
+| `<delta> [--window <window-id>]`                                   | `window-modify-opacity` only: signed non-zero opacity change in `-1.0` to `1.0`, clamped to `0.0`..`1.0`                                                                                                                                                             |
 
 Effect `set` and `cycle` take the preset or pool name as a word and the target as `--window <window-id>` (window, backdrop, and border effects) or `--output <output>` (screen effects). For example, `effect-screen-set cinema --output vendor/panel` selects `cinema` on output `vendor/panel`, and `effect-window-cycle --window <window-id>` cycles that window's current pool. Omit the target for the focused window or preferred output. Cursor actions take no target. `off` is accepted only by `set`.
 
@@ -58,14 +60,44 @@ Changing a window stream to an output, or an output stream to a window, is suppo
 
 ## Screenshots
 
-| Action                                            | Description                              |
-| ------------------------------------------------- | ---------------------------------------- |
-| `screenshot-all [--pipe <command>]`               | Capture all enabled outputs in one image |
-| `screenshot-output [<output>] [--pipe <command>]` | Capture the focused or named output      |
-| `screenshot-region [--pipe <command>]`            | Select a region of the desktop           |
-| `screenshot-window [--pipe <command>]`            | Capture the focused window               |
+| Action                                     | Description                              |
+| ------------------------------------------ | ---------------------------------------- |
+| `screenshot-all [<options>]`               | Capture all enabled outputs in one image |
+| `screenshot-output [<output>] [<options>]` | Capture the focused or named output      |
+| `screenshot-region [<options>]`            | Select a region of the desktop           |
+| `screenshot-window [<options>]`            | Capture the focused window               |
 
-Output, desktop and window actions capture immediately. Each output or window uses its native pixel size. A combined image follows the desktop layout at the highest output scale, with black gaps. Capture exclusions apply and a protected window cannot be captured directly. The combined image and the sum of the source images must each fit within 67,108,864 pixels.
+Options apply to that screenshot only. Anything you leave out follows your settings. Each switch also has a `--no-` form, such as `--no-copy-to-clipboard`.
+
+| Option                                                 | Effect                                                                                              | Without a shell |
+| ------------------------------------------------------ | --------------------------------------------------------------------------------------------------- | --------------- |
+| `--pick`                                               | Click the output to capture, if you have more than one. Only for `screenshot-output` without a name | Works           |
+| `--freeze-screen`                                      | Freeze the screen while you select. For regions and `--pick`                                        | Works           |
+| `--confirm-region`                                     | Wait for confirmation after you select a region                                                     | Works           |
+| `--save-to-file`, `--copy-to-clipboard`                | Choose where the screenshot goes                                                                    | Works           |
+| `--directory <dir>`                                    | Save in another directory. In a keybind, use an absolute path or start with `~/`                    | Works           |
+| `--pipe <command>`                                     | Send the PNG to a command and nowhere else                                                          | Works           |
+| `--annotate`                                           | Open the shell's editor                                                                             | Error           |
+| `--skip-annotate-on-copy-save`                         | Skip the editor after Ctrl+C or Ctrl+S in a region selection                                        | Error           |
+| `--remember-last-region`                               | Start from the last region you selected                                                             | Error           |
+| `--show-cursor`                                        | Include the pointer                                                                                 | Error           |
+| `--format <png\|jpeg\|webp\|jxl>`, `--quality <1-100>` | Choose the image format and quality                                                                 | Error           |
+| `--filename-pattern <pattern>`, `--append-mode-suffix` | Name the file                                                                                       | Error           |
+| `--pipe-to-command`, `--pipe-command <command>`        | Run the shell's screenshot command on the finished image                                            | Error           |
+
+The options marked Error need a running [shell that handles screenshots](#screenshot-delivery). `--pipe` bypasses the shell, so it only combines with `--pick`, `--freeze-screen` and `--confirm-region`.
+
+```toml
+[keybinds]
+"Mod+Print" = "screenshot-region --freeze-screen --annotate"
+"Mod+Shift+Print" = "screenshot-output --pick --no-save-to-file"
+```
+
+To capture an open menu, use an action that captures right away, or add `--freeze-screen` to a region. A live region or `--pick` captures only after you choose.
+
+### Screenshot delivery
+
+Output, desktop and window actions capture immediately unless you use `--pick`. Each output or window uses its native pixel size. A combined image follows the desktop layout at the highest output scale, with black gaps. Capture exclusions apply and a protected window cannot be captured directly. The combined image and the sum of the source images must each fit within 67,108,864 pixels.
 
 Once the session is fully locked, `screenshot-output` and `screenshot-all` capture only the lock screen, without the pointer. An output without a lock surface shows a solid color. Window capture and interactive selection stay unavailable until you unlock. Screenshots are unavailable during lock transitions, while the session is inactive or if the locker exits unexpectedly.
 
@@ -113,7 +145,7 @@ To handle a screenshot yourself, append `--pipe '<command>'` to any screenshot a
 | `output-focus-right`             | Focus the output to the right                         |
 | `output-focus-up`                | Focus the output above                                |
 | `window-focus <window-id>`       | Focus a window, revealing it from a hidden scratchpad |
-| `window-focus-down`              | Focus the next window down in the column              |
+| `window-focus-down`              | Focus the window below                                |
 | `window-focus-last`              | Focus the previously focused window                   |
 | `window-focus-left`              | Focus the window to the left                          |
 | `window-focus-next`              | Focus the next window in layout order                 |
@@ -126,9 +158,13 @@ To handle a screenshot yourself, append `--pipe '<command>'` to any screenshot a
 | `window-focus-previous`          | Focus the previous window in layout order             |
 | `window-focus-right`             | Focus the window to the right                         |
 | `window-focus-switch-floating`   | Focus the last window of the opposite floating state  |
-| `window-focus-up`                | Focus the next window up in the column                |
+| `window-focus-up`                | Focus the window above                                |
 | `window-focus-warp <window-id>`  | Focus or reveal a window and warp the cursor to it    |
 | `workspace-focus-last`           | Focus the previously active workspace                 |
+
+Directional focus follows the layout's navigation when a tiled window has focus. When a floating window has focus, it searches a 90-degree sector from that window's center and picks the nearest eligible floating window by straight-line distance between centers. Exact diagonals count as left or right, and workspace order breaks distance ties. Use `window-focus-switch-floating` to switch between tiled and floating windows.
+
+If there is no target in the requested direction, the plain directional actions leave focus in place. The `window-focus-or-output-*` and `window-focus-or-workspace-*` actions try the same search before moving to another output or workspace.
 
 ## Move & size
 
@@ -172,6 +208,7 @@ Sizing rules per layout live in [Window sizing and states](window-states.md#exte
 | `window-modify-width-right <delta>`                                                            | Resize the focused column from its right edge               |
 | `window-move-by <delta-x> <delta-y> [--window <window-id>]`                                    | Move the floating window by logical pixels                  |
 | `window-move-down`                                                                             | Move down in its column, or a float to the bottom edge      |
+| `window-move-drag`                                                                             | Move the window under the pointer with the held button      |
 | `window-move-left`                                                                             | Move the focused window left, or a float to the left edge   |
 | `window-move-or-output-down`                                                                   | Move down, or the column to the output below                |
 | `window-move-or-output-left`                                                                   | Move the column left, or to the output left                 |
@@ -188,6 +225,7 @@ Sizing rules per layout live in [Window sizing and states](window-states.md#exte
 | `window-move-to-output-right`                                                                  | Move the focused window to the output right                 |
 | `window-move-to-output-up`                                                                     | Move the focused window to the output above                 |
 | `window-move-up`                                                                               | Move up in its column, or a float to the top edge           |
+| `window-resize-drag`                                                                           | Resize the window under the pointer with the held button    |
 | `window-set-primary-extent <fraction>`                                                         | Set the focused area's primary extent fraction              |
 | `window-set-secondary-extent <fraction>`                                                       | Set the focused area's secondary extent fraction            |
 | `window-set-region <left\|right\|top\|bottom\|top_left\|top_right\|bottom_left\|bottom_right>` | Place the stacking window in a half or quarter              |
@@ -205,27 +243,29 @@ Sizing rules per layout live in [Window sizing and states](window-states.md#exte
 
 `window-toggle-floating` requires a tiling layout. Windows in a stacking layout already float and cannot be tiled individually.
 
-| Action                                  | Effect                                                     |
-| --------------------------------------- | ---------------------------------------------------------- |
-| `column-hide-tab-bar`                   | Hide the focused tab group's bar; its tabs take the space  |
-| `column-move-tab-next`                  | Move the focused tab one place later among its tabs        |
-| `column-move-tab-previous`              | Move the focused tab one place earlier among its tabs      |
-| `column-set-display <normal\|tabbed>`   | Show the rows around the focused window as tabs or stacked |
-| `column-show-tab-bar`                   | Show the focused tab group's bar                           |
-| `column-toggle-tab-bar`                 | Show or hide the focused tab group's bar                   |
-| `column-toggle-tabbed`                  | Tab the rows around the focused window, or stack its tabs  |
-| `window-close [<window-id>]`            | Close the focused window, or the given window              |
-| `window-kill [<window-id>]`             | Forcefully close the focused or given window's client      |
-| `window-minimize [<window-id>]`         | Minimize the focused floating window, or the given window  |
-| `window-restore-minimized`              | Restore the latest minimized window on this workspace      |
-| `window-toggle-curvature [<window-id>]` | Toggle curvature on the focused or given window            |
-| `window-reset-curvature [<window-id>]`  | Restore curvature rules on the focused or given window     |
-| `window-toggle-floating [<window-id>]`  | Float or tile the focused window, or the given window      |
-| `window-toggle-fullscreen`              | Toggle fullscreen or exit a window covering the focus      |
-| `window-toggle-maximize`                | Toggle maximize for the focused window                     |
-| `window-toggle-maximize-to-edges`       | Toggle maximize without gaps, struts, or borders           |
-| `window-toggle-pinned`                  | Pin the focused window above other windows                 |
-| `window-toggle-windowed-fullscreen`     | Tell the window it is fullscreen while it keeps its size   |
+| Action                                                       | Effect                                                     |
+| ------------------------------------------------------------ | ---------------------------------------------------------- |
+| `column-hide-tab-bar`                                        | Hide the focused tab group's bar; its tabs take the space  |
+| `column-move-tab-next`                                       | Move the focused tab one place later among its tabs        |
+| `column-move-tab-previous`                                   | Move the focused tab one place earlier among its tabs      |
+| `column-set-display <normal\|tabbed>`                        | Show the rows around the focused window as tabs or stacked |
+| `column-show-tab-bar`                                        | Show the focused tab group's bar                           |
+| `column-toggle-tab-bar`                                      | Show or hide the focused tab group's bar                   |
+| `column-toggle-tabbed`                                       | Tab the rows around the focused window, or stack its tabs  |
+| `window-close [<window-id>]`                                 | Close the focused window, or the given window              |
+| `window-kill [<window-id>]`                                  | Forcefully close the focused or given window's client      |
+| `window-minimize [<window-id>]`                              | Minimize the focused floating window, or the given window  |
+| `window-modify-opacity <delta> [--window <window-id>]`       | Adjust the window's opacity by a signed delta              |
+| `window-reset-curvature [<window-id>]`                       | Restore curvature rules on the focused or given window     |
+| `window-restore-minimized`                                   | Restore the latest minimized window on this workspace      |
+| `window-set-opacity <opacity\|reset> [--window <window-id>]` | Set the window's opacity or reset it to default            |
+| `window-toggle-curvature [<window-id>]`                      | Toggle curvature on the focused or given window            |
+| `window-toggle-floating [<window-id>]`                       | Float or tile the focused window, or the given window      |
+| `window-toggle-fullscreen`                                   | Toggle fullscreen or exit a window covering the focus      |
+| `window-toggle-maximize`                                     | Toggle maximize for the focused window                     |
+| `window-toggle-maximize-to-edges`                            | Toggle maximize without gaps, struts, or borders           |
+| `window-toggle-pinned`                                       | Pin the focused window above other windows                 |
+| `window-toggle-windowed-fullscreen`                          | Tell the window it is fullscreen while it keeps its size   |
 
 Which windows minimize and how they come back is described in [Minimize](window-states.md#minimize).
 
@@ -386,7 +426,7 @@ See [Layout](layout.md) for geometry, directions, and resizing behavior.
 - An action unavailable in the active layout does nothing from a keybind and returns an explanatory error through `umbriel msg`.
 - `spawn` supplies an activation token and records the pointer-preferred output and its active workspace. The launched application's first window opens there even if you switch workspaces while it starts. Opening on a workspace you left is silent, and explicit `default_output`, `default_workspace`, and `default_scratchpad` window rules take precedence. `focus_on_activate` controls whether an activation request focuses the window, not the recorded launch destination. Autostart commands do not receive a token or recorded placement. A `spawn` reply says nothing about the launched program, so a program that starts nothing still answers `{"ok": null}`; Umbriel records the launch in its own log, naming the command and the process it created, and [A launched program does not appear](troubleshooting.md#a-launched-program-does-not-appear) describes the queries that find a launch and whatever the program wrote.
 - `spawn-floating` records the same launch and opens that first window floating, as a `default_floating = true` window rule would; a window rule that sets `default_floating` takes precedence.
-- `zoom-in` and `zoom-out` scale an output by 1.25 per step, up to 16 times, and animate between steps. The view is magnified about the pointer and follows it, so the content under the pointer stays under it and clicks land where the cursor shows. The cursor is magnified too. A zoomed output stays zoomed while the pointer is on another output, behind the session lock, and while the pointer is hidden. Screencasts and screenshots show the zoom only with [`effects.in_capture`](effects.md#settings). Bind them to wheel steps for scroll zoom, for example `"Mod+Ctrl+WheelUp" = "zoom-in"` as the example configuration does.
+- `zoom-in` and `zoom-out` scale an output by 1.25 per step, up to 16 times, and animate between steps. The view is magnified about the pointer and follows it, so the content under the pointer stays under it and clicks land where the cursor shows. The cursor is magnified too. A zoomed output stays zoomed while the pointer is on another output, behind the session lock, and while the pointer is hidden. Screencasts and screenshots show the zoom only with [`effects.in_capture`](effects.md#settings). Bind them to wheel steps for scroll zoom, for example `"Mod+Ctrl+WheelUp" = "zoom-in"` as the example configuration does. A touchpad pinch configured with `pinch = "zoom"` in [touchpad gestures](input.md#touchpad-gestures) drives the same zoom continuously, with its speed set by `pinch_multiplier`.
 - `session-lock` requests a [session lock](security.md#session-locking). Success means the request was accepted. For confirmation before another action, use [`umbriel lock --json` and the `session_lock` event](ipc.md#session-lock).
-- Bare `session-quit` asks for confirmation. Use `session-quit skip-confirmation` only when an immediate exit is intended.
+- Bare `session-quit` asks for confirmation. It fails while another confirmation is open. Use `session-quit skip-confirmation` only when an immediate exit is intended.
 - `workspace-arrange` applies geometry calculated by a temporary layout to eligible windows in a stacking workspace. It does not change the workspace's layout mode. The focused window is inserted first, so it becomes the master in a master arrangement. Minimized, pinned, attached, and fullscreen windows are excluded.

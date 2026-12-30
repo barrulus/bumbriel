@@ -11,12 +11,21 @@ struct wlr_scene_tree;
 
 namespace umbriel {
 
+  class BackgroundEffectManager;
+  class EffectRegistry;
+  class ShellMaterial;
+
+  // What a popup draws its backdrop with.
+  struct PopupServices {
+    EffectRegistry& effects;
+    BackgroundEffectManager& backgroundEffects;
+    ShellMaterial& shellMaterial;
+  };
   class View;
-  class Server;
 
   class Popup {
   public:
-    Popup(wlr_xdg_popup* popup, wlr_scene_tree* parentTree, wlr_scene_tree* captureTree, Server* server);
+    Popup(wlr_xdg_popup* popup, wlr_scene_tree* parentTree, wlr_scene_tree* captureTree, const PopupServices& services);
     ~Popup();
     void syncCurvature();
     void detachView() { m_view = nullptr; }
@@ -32,7 +41,7 @@ namespace umbriel {
 
     wlr_scene_blur* blurNode() const { return m_blur.node(); }
     // Drops the blur node without touching it, for a parent whose scene is already gone.
-    void forgetBlur() { m_blur = {}; }
+    void forgetBlur();
     void updateBlur();
 
   private:
@@ -54,13 +63,13 @@ namespace umbriel {
     void handleDestroy();
 
     wlr_xdg_popup* m_popup = nullptr;
+    PopupServices m_services;
     View* m_view = nullptr;
     wlr_scene_tree* m_flatTree = nullptr;
     wl_listener m_flatDestroy{};
     wl_listener m_ackConfigure{};
     double m_anchorX = 0, m_anchorY = 0;
     double m_pendingAnchorX = 0, m_pendingAnchorY = 0;
-    Server* m_server = nullptr;
     SurfaceBlur m_blur;
     std::list<wlr_xdg_popup_configure> m_repositions;
 
