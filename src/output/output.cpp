@@ -471,6 +471,8 @@ namespace umbriel {
     const bool committed = renderFrame(plan, redraw);
     m_committingFrame = false;
     if (!committed) {
+      // The backend may accept a cursor buffer but reject the combined atomic commit.
+      wlr_scene_output_cursor_plane_failed(sceneOutput());
       return FrameResult::Failed;
     }
     effects().drawn(plan.effects);

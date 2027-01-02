@@ -236,8 +236,8 @@ void wlr_scene_output_set_effect_capture_policy(struct wlr_scene_output* output,
 // Output effects shade the output in place after the scene, the screen slot
 // over the whole output, then the cursor slot over the square `radius` logical
 // px around the pointer (0: the whole output). Motion-history programs extend
-// that rectangle around retained samples. A cursor sprite instead replaces
-// the software pointer within a fixed radius and holds a software cursor lock.
+// that rectangle around retained samples. A sprite replaces the visible pointer
+// within a fixed radius, using a hardware plane when the output accepts it.
 // A NULL shader removes the slot; NULL parameters are zeroed. Changing the
 // program resets its feedback history. A cursor program draws nothing until
 // wlr_scene_output_set_effect_pointer runs after it is set: pointer updates
@@ -249,6 +249,8 @@ void wlr_scene_output_set_cursor_effect(
     struct wlr_scene_output* output, struct fx_effect_shader* shader, const struct fx_animation_parameters* parameters,
     int radius
 );
+// On a failed frame commit, retry an active sprite in software.
+void wlr_scene_output_cursor_plane_failed(struct wlr_scene_output* output);
 // Audio values latch per output. Updating them damages visible consumers.
 bool wlr_scene_output_audio_active(struct wlr_scene_output* output);
 void wlr_scene_output_set_effect_audio(struct wlr_scene_output* output, const float audio[FX_AUDIO_VALUES]);

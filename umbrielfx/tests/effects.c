@@ -30,6 +30,7 @@
 #include <stdlib.h>
 #include <wlr/interfaces/wlr_buffer.h>
 #include <wlr/interfaces/wlr_ext_image_capture_source_v1.h>
+#include <wlr/interfaces/wlr_output.h>
 #include <wlr/util/log.h>
 #include <wlr/util/transform.h>
 
@@ -6302,6 +6303,206 @@ static const struct wlr_buffer_impl cursor_pixels_impl = {
     .end_data_ptr_access = cursor_pixels_done,
 };
 
+// Substitute only the backend callbacks. wlroots still imports the shader
+// buffer, applies the plane size and hotspot, and chooses hardware or software.
+static struct {
+  bool reject, reject_move;
+  int count, x, y, hotspot_x, hotspot_y;
+} plane;
+
+static bool set_test_cursor(struct wlr_output* output, struct wlr_buffer* buffer, int x, int y) {
+  if (buffer == NULL) {
+    return true;
+  }
+  plane.count++;
+  plane.hotspot_x = x;
+  plane.hotspot_y = y;
+  return !plane.reject;
+}
+
+static bool move_test_cursor(struct wlr_output* output, int x, int y) {
+  plane.x = x;
+  plane.y = y;
+  return !plane.reject_move;
+}
+
+static const struct wlr_output_cursor_size* test_cursor_sizes(struct wlr_output* output, size_t* len) {
+  static const struct wlr_output_cursor_size size = {.width = TEST_WIDTH, .height = TEST_HEIGHT};
+  *len = 1;
+  return &size;
+}
+
+static bool test_sprite_plane(
+    struct fixture* fixture, struct wlr_scene_output* output, struct fx_effect_shader* procedural,
+    struct fx_effect_shader* recolour, struct wlr_output_cursor* source
+) {
+  struct wlr_output* target = fixture->output;
+  const struct wlr_output_impl* original = target->impl;
+  struct wlr_output_impl impl = *original;
+  impl.set_cursor = set_test_cursor;
+  impl.move_cursor = move_test_cursor;
+  impl.get_cursor_sizes = test_cursor_sizes;
+  target->impl = &impl;
+  struct wlr_output_state state;
+  uint8_t pixel[4];
+  wlr_scene_output_set_cursor_effect(output, recolour, NULL, 3);
+  wlr_scene_output_set_effect_pointer(output, 8, 8, true);
+  struct wlr_buffer* frame = fixture_render_scene(fixture, output, &state);
+  bool ok = check(
+                frame && target->hardware_cursor && target->cursor_front_buffer && !target->software_cursor_locks,
+                "sprite takes hardware plane"
+            )
+      && check(umbrielfx_scene_cursor_source(output) == source, "capture and shader retain the unmodified source")
+      && check(plane.hotspot_x == 3 && plane.hotspot_y == 3 && plane.x == 8 && plane.y == 8, "hardware hotspot")
+      && fixture_read_pixel(fixture, target->cursor_front_buffer, 3, 3, pixel)
+      && is_colour(pixel, 0, 0, 255, "hardware cursor contains recoloured source")
+      && fixture_read_pixel(fixture, frame, 8, 8, pixel)
+      && is_colour(pixel, 0, 0, 0, "no software copy underneath plane");
+  wlr_buffer_unlock(frame);
+  wlr_output_state_finish(&state);
+
+  wlr_scene_output_set_effect_pointer(output, 9, 7, true);
+  frame = fixture_render_scene(fixture, output, &state);
+  ok &= check(frame && plane.x == 9 && plane.y == 7 && plane.count == 1, "static sprite moves without reupload");
+  wlr_buffer_unlock(frame);
+  wlr_output_state_finish(&state);
+
+  wlr_output_lock_software_cursors(target, true);
+  frame = fixture_render_scene(fixture, output, &state);
+  ok &= check(frame && !target->hardware_cursor && target->software_cursor_locks == 2, "external lock demotes sprite")
+      && fixture_read_pixel(fixture, frame, 9, 7, pixel)
+      && is_colour(pixel, 0, 0, 255, "same shader in software");
+  wlr_buffer_unlock(frame);
+  wlr_output_state_finish(&state);
+  wlr_output_lock_software_cursors(target, false);
+  frame = fixture_render_scene(fixture, output, &state);
+  ok &= check(frame && target->hardware_cursor && plane.count == 2, "plane returns after external unlock");
+  wlr_buffer_unlock(frame);
+  wlr_output_state_finish(&state);
+
+  plane.reject_move = true;
+  wlr_scene_output_set_effect_pointer(output, 8, 8, true);
+  plane.reject_move = false;
+  frame = fixture_render_scene(fixture, output, &state);
+  ok &= check(frame && !target->hardware_cursor && plane.count == 2, "failed move switches back to software");
+  wlr_buffer_unlock(frame);
+  wlr_output_state_finish(&state);
+
+  wlr_scene_output_set_cursor_effect(output, procedural, NULL, 8);
+  wlr_scene_output_set_effect_pointer(output, 8, 8, true);
+  frame = fixture_render_scene(fixture, output, &state);
+  ok &= check(frame && !target->hardware_cursor && plane.count == 2, "oversize sprite skips plane")
+      && fixture_read_pixel(fixture, frame, 8, 8, pixel)
+      && is_colour(pixel, 128, 0, 0, "oversize sprite still drawn");
+  wlr_buffer_unlock(frame);
+  wlr_output_state_finish(&state);
+
+  plane.reject = true;
+  wlr_scene_output_set_cursor_effect(output, procedural, NULL, 3);
+  frame = fixture_render_scene(fixture, output, &state);
+  ok &= check(
+            frame && !target->hardware_cursor && plane.count == 3 && target->software_cursor_locks == 1,
+            "rejected buffer falls back without duplicate"
+        )
+      && fixture_read_pixel(fixture, frame, 8, 8, pixel)
+      && is_colour(pixel, 128, 0, 0, "rejected plane keeps procedural sprite");
+  wlr_buffer_unlock(frame);
+  wlr_output_state_finish(&state);
+  plane.reject = false;
+  wlr_scene_output_set_effect_pointer(output, 8, 8, false);
+  frame = fixture_render_scene(fixture, output, &state);
+  wlr_buffer_unlock(frame);
+  wlr_output_state_finish(&state);
+  wlr_scene_output_set_effect_pointer(output, 8, 8, true);
+  frame = fixture_render_scene(fixture, output, &state);
+  ok &= check(
+            frame && target->hardware_cursor && target->cursor_front_buffer, "procedural sprite promoted after re-entry"
+        )
+      && fixture_read_pixel(fixture, target->cursor_front_buffer, 3, 3, pixel)
+      && is_colour(pixel, 128, 0, 0, "premultiplied procedural plane pixels")
+      && check(abs((int)pixel[3] - 128) <= 1, "plane alpha preserved");
+  wlr_buffer_unlock(frame);
+  wlr_output_state_finish(&state);
+
+  wlr_scene_output_cursor_plane_failed(output);
+  frame = fixture_render_scene(fixture, output, &state);
+  ok &= check(frame && !target->hardware_cursor, "failed frame commit retries in software")
+      && fixture_read_pixel(fixture, frame, 8, 8, pixel)
+      && is_colour(pixel, 128, 0, 0, "retry includes the procedural pointer");
+  wlr_buffer_unlock(frame);
+  wlr_output_state_finish(&state);
+
+  target->scale = 1.5f;
+  wlr_scene_output_set_effect_pointer(output, 4, 4, true);
+  frame = fixture_render_scene(fixture, output, &state);
+  ok &= check(
+      frame && target->hardware_cursor && plane.x == 6 && plane.y == 6 && plane.hotspot_x == 5 && plane.hotspot_y == 5,
+      "fractional scale preserves the logical hotspot"
+  );
+  wlr_buffer_unlock(frame);
+  wlr_output_state_finish(&state);
+
+  target->scale = 1;
+  wlr_scene_output_set_effect_pointer(output, 8, 8, true);
+  frame = fixture_render_scene_with_options(
+      fixture, output, &state, (struct wlr_scene_output_state_options){.effect_capture_pending = true}
+  );
+  ok &= check(frame && !target->hardware_cursor, "capture demotes the plane")
+      && fixture_read_display_pixel(fixture, frame, 8, 8, pixel)
+      && is_colour(pixel, 128, 0, 0, "display keeps the sprite during capture")
+      && fixture_read_pixel(fixture, frame, 8, 9, pixel)
+      && is_colour(pixel, 255, 255, 255, "clean capture keeps the original cursor");
+  wlr_buffer_unlock(frame);
+  wlr_output_state_finish(&state);
+  frame = fixture_render_scene(fixture, output, &state);
+  ok &= check(frame && target->hardware_cursor, "plane returns after capture")
+      && fixture_read_pixel(fixture, frame, 8, 8, pixel)
+      && is_colour(pixel, 0, 0, 0, "stationary promotion erases the software sprite");
+  wlr_buffer_unlock(frame);
+  wlr_output_state_finish(&state);
+
+  wlr_scene_output_set_cursor_effect(output, recolour, NULL, 3);
+  wlr_scene_output_set_effect_pointer(output, 8, 8, true);
+  frame = fixture_render_scene(fixture, output, &state);
+  ok &= check(frame && target->hardware_cursor, "sampled sprite retakes plane");
+  wlr_buffer_unlock(frame);
+  wlr_output_state_finish(&state);
+  const int uploads = plane.count;
+  source->hotspot_x = 0;
+  frame = fixture_render_scene(fixture, output, &state);
+  ok &= check(
+            frame && target->cursor_front_buffer && plane.count == uploads + 1,
+            "source hotspot invalidates a stationary sprite"
+        )
+      && fixture_read_pixel(fixture, target->cursor_front_buffer, 3, 3, pixel)
+      && is_colour(pixel, 0, 255, 0, "plane samples updated source coordinates");
+  wlr_buffer_unlock(frame);
+  wlr_output_state_finish(&state);
+
+  source->hotspot_x = 1;
+  target->transform = WL_OUTPUT_TRANSFORM_90;
+  frame = fixture_render_scene(fixture, output, &state);
+  ok &= check(
+            frame && target->cursor_front_buffer && plane.hotspot_x == 3 && plane.hotspot_y == TEST_HEIGHT - 3,
+            "wlroots rotates the hardware hotspot"
+        )
+      && fixture_read_pixel(fixture, target->cursor_front_buffer, 3, TEST_HEIGHT - 4, pixel)
+      && is_colour(pixel, 0, 0, 255, "rotation keeps recoloured image at the hotspot");
+  wlr_buffer_unlock(frame);
+  wlr_output_state_finish(&state);
+  target->transform = WL_OUTPUT_TRANSFORM_NORMAL;
+
+  source->enabled = false;
+  frame = fixture_render_scene(fixture, output, &state);
+  ok &= check(frame && !target->hardware_cursor && !target->cursor_front_buffer, "client hide clears hardware cursor");
+  wlr_buffer_unlock(frame);
+  wlr_output_state_finish(&state);
+  source->enabled = true;
+  wlr_scene_output_set_cursor_effect(output, NULL, NULL, 0);
+  target->impl = original;
+  return check(target->software_cursor_locks == 0, "plane teardown balances locks") && ok;
+}
+
 static bool test_cursor_sprite(struct fixture* fixture) {
   struct wlr_scene* scene = wlr_scene_create();
   struct wlr_scene_output* output = wlr_scene_output_create(scene, fixture->output);
@@ -6388,6 +6589,8 @@ static bool test_cursor_sprite(struct fixture* fixture) {
   wlr_output_state_finish(&state);
   wlr_scene_output_set_cursor_effect(output, NULL, NULL, 0);
   ok &= check(fixture->output->software_cursor_locks == 0, "detaching releases the software lock");
+  sprite.enabled = true;
+  ok &= test_sprite_plane(fixture, output, procedural, recolour, &sprite);
   wlr_scene_output_set_cursor_effect(output, procedural, NULL, 3);
 finish:
   wl_list_remove(&sprite.link);
@@ -6480,7 +6683,7 @@ static bool test_cursor_image(struct fixture* fixture) {
   struct wlr_texture* cached = effects->cursor_image.image.texture;
   sprite.width = 1025;
   sprite.hotspot_x = 30;
-  output_effects_update_cursor_image(effects);
+  output_effects_update_cursor_image(effects, false);
   ok &= check(
       effects->cursor_image.image.texture == cached && effects->cursor_image.image.hotspot[0] == 1,
       "an oversized replacement preserves the old image and hotspot"
@@ -6513,7 +6716,7 @@ static bool test_cursor_image(struct fixture* fixture) {
   pixman_region32_init_rect(&damage, 2, 0, 1, 1);
   ok &= check(wlr_texture_update_from_buffer(sprite.texture, &pixels.base, &damage), "client reuses its texture");
   pixman_region32_fini(&damage);
-  output_effects_update_cursor_image(effects);
+  output_effects_update_cursor_image(effects, false);
   ok &= check(
       pixman_region32_contains_point(&output->pending_commit_damage, 4, 4, NULL)
           && !pixman_region32_contains_point(&output->pending_commit_damage, 0, 0, NULL),
@@ -6559,7 +6762,7 @@ static bool test_cursor_image(struct fixture* fixture) {
   sprite.enabled = true;
   sprite.texture = wlr_texture_from_buffer(fixture->renderer, &pixels.base);
   wlr_scene_output_set_effect_pointer(output, 4, 4, true);
-  output_effects_update_cursor_image(effects);
+  output_effects_update_cursor_image(effects, false);
   ok &= check(
       effects->cursor_image.image.texture == NULL && effects->cursor_image.image.size[0] == 2,
       "reading geometry alone makes no copy"

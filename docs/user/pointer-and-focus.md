@@ -65,7 +65,7 @@ hide_on_touch = true
 | `hide_on_touch`    | `true`  | Hide the cursor while using the touchscreen.                      |
 
 - Set `hardware_cursor = false` if the cursor flickers or disappears.
-- To draw your own pointer in GLSL or recolour the current one, see [Shader cursors](effects.md#shader-cursors). The `prism` and `duotone` presets use software composition while active, even with `hardware_cursor = true`.
+- To draw your own pointer in GLSL or recolour the current one, see [Shader cursors](effects.md#shader-cursors). Shader cursors follow `hardware_cursor` and fall back to software when the scaled canvas exceeds the plane size or the output cannot use a plane.
 - A hidden cursor releases hover, so the window under it stops showing hover state until the pointer moves. Games that lock the pointer keep it.
 - `follows_focus` moves the cursor to the window's center on keyboard focus changes, keyboard window moves, and activation from the desktop shell. New windows, an application activating one of its open windows, pointer-driven focus, gestures, and the replacement focus after a close do not move it.
 - `warp_on_open` moves the cursor to the center of a new window that takes focus as it opens, so a window opened from a launcher on another output brings the pointer along. Windows that open without focus, attached dialogs (focus goes to their parent), and windows opened while a button is held do not move it. Leave it off to keep the pointer on a dock or panel between launches.

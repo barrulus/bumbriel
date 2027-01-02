@@ -2,4 +2,4 @@
 kind = "cursor"
 sprite = true
 shader = "shader.glsl"
-radius = 64
+radius = 31

@@ -5309,7 +5309,12 @@ UMBRIEL_TEST(bundledEffectPresetsDefineWithoutSelecting) {
   CHECK(glow != nullptr && glow->kind == umbriel::EffectKind::Cursor && glow->radius > 0 && !glow->sprite);
   for (const char* name : {"prism", "duotone"}) {
     const auto* preset = umbriel::findEffectPreset(effects, name);
-    CHECK(preset != nullptr && preset->kind == umbriel::EffectKind::Cursor && preset->sprite && preset->radius == 64);
+    CHECK(
+        preset != nullptr
+        && preset->kind == umbriel::EffectKind::Cursor
+        && preset->sprite
+        && preset->radius == (std::string_view(name) == "prism" ? 31 : 64)
+    );
   }
 }
 
