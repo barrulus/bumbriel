@@ -22,20 +22,47 @@ void sprite_plane_reset(struct scene_output_effects* effects, bool lock) {
   wlr_output_cursor_destroy(effects->sprite_plane);
   effects->sprite_plane = NULL;
   sprite_lock(effects, lock);
-  effects->sprite_rejected = false;
+  effects->sprite_status = SPRITE_PLANE_READY;
 }
 
 static void reject_plane(struct scene_output_effects* effects) {
   sprite_plane_reset(effects, true);
   // A failed assignment damages the output. Don't trigger an endless cycle
   // of new frames retrying it. Reconsider on visibility, lock or mode changes.
-  effects->sprite_rejected = true;
+  effects->sprite_status = SPRITE_PLANE_REJECTED;
 }
 
 void wlr_scene_output_cursor_plane_failed(struct wlr_scene_output* output) {
   struct scene_output_effects* effects = scene_output_effects_get(output, false);
-  if (effects != NULL && effects->sprite_plane != NULL) {
+  if (effects == NULL || effects->sprite_plane == NULL) {
+    return;
+  }
+  if (effects->sprite_status == SPRITE_PLANE_UPLOADED) {
+    sprite_plane_reset(effects, true);
+    effects->sprite_status = SPRITE_PLANE_WAIT_FOR_SOFTWARE;
+  } else if (effects->sprite_status == SPRITE_PLANE_RETRY) {
+    // Repeated atomic rejection must not alternate failed uploads and
+    // successful software frames forever.
     reject_plane(effects);
+  }
+}
+
+void sprite_plane_committed(struct wlr_scene_output* output, const struct wlr_output_state* state) {
+  struct scene_output_effects* effects = scene_output_effects_get(output, false);
+  if (effects == NULL || effects->cursor == NULL || effects->cursor->kind != FX_EFFECT_CURSOR_SPRITE) {
+    return;
+  }
+  if ((state->committed & WLR_OUTPUT_STATE_ENABLED) && state->enabled) {
+    // Also cover an enable committed outside the normal scene build. The
+    // backend may have dropped its plane while wlroots retained the cursor.
+    sprite_plane_reset(effects, true);
+  } else if (state->committed & WLR_OUTPUT_STATE_BUFFER) {
+    if (effects->sprite_plane != NULL) {
+      effects->sprite_status = SPRITE_PLANE_READY;
+    } else if (effects->sprite_status == SPRITE_PLANE_WAIT_FOR_SOFTWARE) {
+      effects->sprite_status = SPRITE_PLANE_RETRY;
+      wlr_output_schedule_frame(output->output);
+    }
   }
 }
 
@@ -133,7 +160,9 @@ void sprite_plane_update(struct scene_output_effects* effects, bool software) {
     effects->plane_scale = output->scale;
     effects->plane_transform = output->transform;
   }
-  if (effects->sprite_rejected || (effects->sprite_plane != NULL && !effects->sprite_dirty)) {
+  if (effects->sprite_status == SPRITE_PLANE_REJECTED
+      || effects->sprite_status == SPRITE_PLANE_WAIT_FOR_SOFTWARE
+      || (effects->sprite_plane != NULL && !effects->sprite_dirty)) {
     return;
   }
   // wlroots truncates buffer coordinates to logical integers before scaling
@@ -164,6 +193,9 @@ void sprite_plane_update(struct scene_output_effects* effects, bool software) {
   if (!accepted) {
     reject_plane(effects);
     return;
+  }
+  if (effects->sprite_status != SPRITE_PLANE_RETRY) {
+    effects->sprite_status = SPRITE_PLANE_UPLOADED;
   }
   effects->sprite_dirty = false;
   sprite_plane_move(effects);

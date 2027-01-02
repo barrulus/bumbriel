@@ -492,7 +492,7 @@ void wlr_scene_output_set_effect_pointer(struct wlr_scene_output* output, double
     output_effects_damage_cursor(effects);
   }
   if (effects->pointer_visible && !shown) {
-    effects->sprite_rejected = false;
+    effects->sprite_status = SPRITE_PLANE_READY;
     fx_animation_history_reset(&effects->cursor_history);
   }
   if (!shown) {

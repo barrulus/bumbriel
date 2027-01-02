@@ -1988,6 +1988,10 @@ static void scene_output_handle_commit(struct wl_listener* listener, void* data)
       scene_output, scene_output->output->image_description, scene_output->output->enabled
   );
 
+  if (scene_output->output_effects_configured) {
+    sprite_plane_committed(scene_output, state);
+  }
+
   // if the output has been committed with a certain damage, we know that region
   // will be acknowledged by the backend so we don't need to keep track of it
   // anymore
@@ -2846,7 +2850,9 @@ static bool scene_output_build_state(
             || options->color_transform != NULL
             || render_data.scale != output->scale
             || render_data.transform != output->transform
-            || (state->committed & (WLR_OUTPUT_STATE_IMAGE_DESCRIPTION | WLR_OUTPUT_STATE_MODE))
+            // The CRTC may only become available after the enabling commit.
+            || (state->committed
+                & (WLR_OUTPUT_STATE_IMAGE_DESCRIPTION | WLR_OUTPUT_STATE_MODE | WLR_OUTPUT_STATE_ENABLED))
     );
     memcpy(render_data.audio, output_effects->audio, sizeof(render_data.audio));
   }

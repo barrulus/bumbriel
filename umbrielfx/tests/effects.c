@@ -6306,7 +6306,7 @@ static const struct wlr_buffer_impl cursor_pixels_impl = {
 // Substitute only the backend callbacks. wlroots still imports the shader
 // buffer, applies the plane size and hotspot, and chooses hardware or software.
 static struct {
-  bool reject, reject_move;
+  bool reject, reject_move, reject_commit;
   int count, x, y, hotspot_x, hotspot_y;
 } plane;
 
@@ -6332,6 +6332,57 @@ static const struct wlr_output_cursor_size* test_cursor_sizes(struct wlr_output*
   return &size;
 }
 
+// Exercise the real output commit signal while substituting the headless
+// implementation, which expects its original callback table by identity.
+static bool test_plane_commit(struct wlr_output* output, const struct wlr_output_state* state) {
+  return !plane.reject_commit;
+}
+
+static bool fail_sprite_commit(struct wlr_scene_output* output, struct wlr_output_state* state) {
+  plane.reject_commit = true;
+  const bool failed = !wlr_output_commit_state(output->output, state);
+  plane.reject_commit = false;
+  if (failed) {
+    wlr_scene_output_cursor_plane_failed(output);
+  }
+  return check(failed, "simulate rejected output commit");
+}
+
+static bool test_sprite_resume(struct fixture* fixture, struct wlr_scene_output* output) {
+  struct wlr_output* target = fixture->output;
+  struct wlr_output_state state;
+  uint8_t pixel[4];
+  const int uploads = plane.count;
+  wlr_output_state_init(&state);
+  wlr_output_state_set_enabled(&state, false);
+  bool ok = check(wlr_output_commit_state(target, &state), "disable output with stationary sprite");
+  wlr_output_state_finish(&state);
+
+  // No modeset and no pointer events. The backend has discarded its cursor
+  // and cannot accept another until the enabling commit succeeds.
+  plane.reject = true;
+  wlr_output_state_init(&state);
+  wlr_output_state_set_enabled(&state, true);
+  ok &= check(wlr_scene_output_build_state(output, &state, NULL) && state.buffer, "build enable-only frame")
+      && check(!target->hardware_cursor && plane.count == uploads, "no stale plane or upload during enable")
+      && fixture_read_pixel(fixture, state.buffer, 8, 8, pixel)
+      && is_colour(pixel, 128, 0, 0, "wake frame contains the software sprite");
+  ok &= check(wlr_output_commit_state(target, &state), "commit enable-only frame");
+  wlr_output_state_finish(&state);
+  plane.reject = false;
+  wlr_output_send_frame(target);
+
+  struct wlr_buffer* frame = fixture_render_scene(fixture, output, &state);
+  ok &= check(frame && target->hardware_cursor && plane.count == uploads + 1, "static sprite uploads again after wake")
+      && fixture_read_pixel(fixture, frame, 8, 8, pixel)
+      && is_colour(pixel, 0, 0, 0, "wake sprite leaves no software copy")
+      && check(wlr_output_commit_state(target, &state), "commit restored hardware sprite");
+  wlr_output_send_frame(target);
+  wlr_buffer_unlock(frame);
+  wlr_output_state_finish(&state);
+  return ok;
+}
+
 static bool test_sprite_plane(
     struct fixture* fixture, struct wlr_scene_output* output, struct fx_effect_shader* procedural,
     struct fx_effect_shader* recolour, struct wlr_output_cursor* source
@@ -6339,6 +6390,16 @@ static bool test_sprite_plane(
   struct wlr_output* target = fixture->output;
   const struct wlr_output_impl* original = target->impl;
   struct wlr_output_impl impl = *original;
+  struct wlr_output_state power;
+  wlr_output_state_init(&power);
+  wlr_output_state_set_enabled(&power, true);
+  const bool enabled = wlr_output_commit_state(target, &power);
+  wlr_output_state_finish(&power);
+  if (!check(enabled, "enable cursor plane test output")) {
+    return false;
+  }
+  wlr_output_send_frame(target);
+  impl.commit = test_plane_commit;
   impl.set_cursor = set_test_cursor;
   impl.move_cursor = move_test_cursor;
   impl.get_cursor_sizes = test_cursor_sizes;
@@ -6421,16 +6482,63 @@ static bool test_sprite_plane(
       && fixture_read_pixel(fixture, target->cursor_front_buffer, 3, 3, pixel)
       && is_colour(pixel, 128, 0, 0, "premultiplied procedural plane pixels")
       && check(abs((int)pixel[3] - 128) <= 1, "plane alpha preserved");
+  ok &= fail_sprite_commit(output, &state);
   wlr_buffer_unlock(frame);
   wlr_output_state_finish(&state);
 
-  wlr_scene_output_cursor_plane_failed(output);
   frame = fixture_render_scene(fixture, output, &state);
   ok &= check(frame && !target->hardware_cursor, "failed frame commit retries in software")
       && fixture_read_pixel(fixture, frame, 8, 8, pixel)
       && is_colour(pixel, 128, 0, 0, "retry includes the procedural pointer");
+  ok &= check(
+      wlr_output_commit_state(target, &state) && target->needs_frame, "software commit schedules a hardware retry"
+  );
   wlr_buffer_unlock(frame);
   wlr_output_state_finish(&state);
+  wlr_output_send_frame(target);
+
+  frame = fixture_render_scene(fixture, output, &state);
+  ok &= check(frame && target->hardware_cursor, "transient failure recovers without pointer movement")
+      && check(wlr_output_commit_state(target, &state), "commit recovered plane");
+  wlr_buffer_unlock(frame);
+  wlr_output_state_finish(&state);
+  wlr_output_send_frame(target);
+
+  const int stable_uploads = plane.count;
+  frame = fixture_render_scene(fixture, output, &state);
+  ok &= fail_sprite_commit(output, &state);
+  ok &= check(
+      frame && target->hardware_cursor && plane.count == stable_uploads,
+      "unrelated frame failure leaves a committed plane alone"
+  );
+  wlr_buffer_unlock(frame);
+  wlr_output_state_finish(&state);
+
+  ok &= test_sprite_resume(fixture, output);
+
+  // Reject both a new upload and its retry. A successful software frame
+  // after the second rejection must not start another retry cycle.
+  const int before_failures = plane.count;
+  source->hotspot_x = 0;
+  for (int attempt = 0; attempt < 2; ++attempt) {
+    frame = fixture_render_scene(fixture, output, &state);
+    ok &= check(frame && target->hardware_cursor, "attempt hardware upload") && fail_sprite_commit(output, &state);
+    wlr_buffer_unlock(frame);
+    wlr_output_state_finish(&state);
+    frame = fixture_render_scene(fixture, output, &state);
+    ok &= check(frame && !target->hardware_cursor && wlr_output_commit_state(target, &state), "commit fallback frame")
+        && check(target->needs_frame == (attempt == 0), "only the first failure schedules a retry");
+    wlr_buffer_unlock(frame);
+    wlr_output_state_finish(&state);
+    wlr_output_send_frame(target);
+  }
+  frame = fixture_render_scene(fixture, output, &state);
+  ok &= check(
+      frame && !target->hardware_cursor && plane.count == before_failures + 2, "repeated rejection stays in software"
+  );
+  wlr_buffer_unlock(frame);
+  wlr_output_state_finish(&state);
+  source->hotspot_x = 1;
 
   target->scale = 1.5f;
   wlr_scene_output_set_effect_pointer(output, 4, 4, true);

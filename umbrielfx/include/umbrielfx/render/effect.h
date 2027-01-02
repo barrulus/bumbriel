@@ -249,7 +249,8 @@ void wlr_scene_output_set_cursor_effect(
     struct wlr_scene_output* output, struct fx_effect_shader* shader, const struct fx_animation_parameters* parameters,
     int radius
 );
-// On a failed frame commit, retry an active sprite in software.
+// Report a failed output commit after a successful build. Only unconfirmed
+// sprite uploads need a software fallback frame.
 void wlr_scene_output_cursor_plane_failed(struct wlr_scene_output* output);
 // Audio values latch per output. Updating them damages visible consumers.
 bool wlr_scene_output_audio_active(struct wlr_scene_output* output);

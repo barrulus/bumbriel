@@ -382,6 +382,8 @@ The whole canvas must fit the plane. At scale 1, Prism uses 63 × 63 pixels (`ra
 
 If the plane is too small or the driver rejects it, the same shader runs in software composition. Zoom, HDR, output colour transforms, audio input, headless outputs and captures that require a software cursor also use composition. Set `hardware_cursor = false` under `[input.cursor]` to force it. A hardware sprite still keeps the source pointer available to the compositor, so it does not enable direct scanout.
 
+When an output wakes, Bumbriel draws the sprite in software for the first frame, then uploads it again even if the pointer stays still. If a frame commit fails after a new sprite upload, Bumbriel waits for a successful software frame before retrying the plane once. A second rejection keeps the sprite in software until conditions change.
+
 Screencopy and image-copy captures follow `effects.in_capture`. With the default `false`, a captured software pointer keeps its original appearance. Native screenshots that request a separate pointer image use the original image.
 
 ### Audio input

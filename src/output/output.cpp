@@ -471,8 +471,6 @@ namespace umbriel {
     const bool committed = renderFrame(plan, redraw);
     m_committingFrame = false;
     if (!committed) {
-      // The backend may accept a cursor buffer but reject the combined atomic commit.
-      wlr_scene_output_cursor_plane_failed(sceneOutput());
       return FrameResult::Failed;
     }
     effects().drawn(plan.effects);
@@ -533,6 +531,10 @@ namespace umbriel {
       UMBRIEL_ZONE("Output::commitState");
       ScanoutObserver::SceneCommit observation(m_scanout, state);
       committed = wlr_output_commit_state(wlr(), &state);
+    }
+    if (!committed) {
+      // A rejected atomic commit may implicate a new plane. A failed scene build cannot.
+      wlr_scene_output_cursor_plane_failed(sceneOutput());
     }
     wlr_output_state_finish(&state);
 
