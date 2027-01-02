@@ -161,6 +161,11 @@ namespace umbriel {
     if (pointer) {
       fx_animation_parameters parameters{};
       m_registry.fillTimeUniforms(parameters, m_seconds, *cursorPreset, cursor);
+      if (cursorPreset->sprite && fx_effect_shader_reads(cursor, "umbriel_cursor_shape")) {
+        if (auto* shape = fx_parameters_add_uniform(&parameters, "umbriel_cursor_shape", FX_UNIFORM_INT, 1)) {
+          shape->ints[0] = m_registry.cursorShape();
+        }
+      }
       wlr_scene_output_set_cursor_effect(scene, cursor, &parameters, cursorPreset->radius);
       // A newly set cursor program draws nothing until the pointer is pushed after it.
       wlr_scene_output_set_effect_time(scene, m_clock.nowMsec());

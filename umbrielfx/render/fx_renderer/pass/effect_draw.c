@@ -105,7 +105,7 @@ static void bind_cursor_image(
   glActiveTexture(GL_TEXTURE0);
 }
 
-void fx_effect_draw(
+bool fx_effect_draw(
     struct fx_gles_render_pass* pass, const struct fx_effect_composite* composite, const struct fx_effect_draw* draw
 ) {
   TRACY_BOTH_ZONES_START(pass->buffer->renderer);
@@ -117,7 +117,7 @@ void fx_effect_draw(
   struct wlr_texture* wlr_texture = draw->texture;
   const struct wlr_box* source_box = &draw->source_box;
   const struct wlr_box* box = &draw->box;
-  struct fx_texture* texture = fx_get_texture(wlr_texture);
+  const bool cursor = shader->kind == FX_EFFECT_CURSOR || shader->kind == FX_EFFECT_CURSOR_SPRITE;
   glUseProgram(shader->program);
   fx_effect_shader_bind_parameters(shader, parameters);
   static const float silent_audio[FX_AUDIO_VALUES] = {0};
@@ -125,18 +125,20 @@ void fx_effect_draw(
   if (shader->audio_tex >= 0 && !bind_audio_texture(pass, shader, audio_input)) {
     pass->animation_failed = true;
     TRACY_BOTH_ZONES_END;
-    return;
+    return false;
   }
   fx_effect_shader_bind_uniform_data(
       shader, "umbriel_audio_ready", FX_UNIFORM_FLOAT, 1, &audio_input[FX_AUDIO_BANDS], sizeof(*audio_input)
   );
   glActiveTexture(GL_TEXTURE0);
-  glBindTexture(GL_TEXTURE_2D, texture->tex);
   const GLint filter =
       pass->has_color_transform && !pass->buffer->renderer->exts.half_float_linear ? GL_NEAREST : GL_LINEAR;
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, filter);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, filter);
-  glUniform1i(shader->tex, 0);
+  if (wlr_texture != NULL) {
+    glBindTexture(GL_TEXTURE_2D, fx_get_texture(wlr_texture)->tex);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, filter);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, filter);
+    glUniform1i(shader->tex, 0);
+  }
   if (shader->incoming_tex >= 0) {
     struct wlr_texture* incoming = pass->workspace_incoming != NULL ? pass->workspace_incoming : wlr_texture;
     glActiveTexture(GL_TEXTURE2);
@@ -191,7 +193,7 @@ void fx_effect_draw(
     };
     fx_effect_shader_bind_uniform(shader, &shape);
   }
-  if (shader->kind == FX_EFFECT_CURSOR) {
+  if (cursor) {
     struct fx_uniform at = {.name = "umbriel_pointer", .type = FX_UNIFORM_VEC2, .count = 1};
     if (composite->pointer != NULL) {
       memcpy(at.floats, composite->pointer, 2 * sizeof(*composite->pointer));
@@ -214,16 +216,18 @@ void fx_effect_draw(
   float uv_matrix[9], inverse[9], sample_matrix[9];
   fx_draw_make_tex_matrix(uv_matrix, transform, &unit);
   matrix_invert(inverse, uv_matrix);
-  wlr_matrix_identity(sample_matrix);
-  wlr_matrix_translate(
-      sample_matrix, (float)source_box->x / wlr_texture->width, (float)source_box->y / wlr_texture->height
-  );
-  wlr_matrix_scale(
-      sample_matrix, (float)source_box->width / wlr_texture->width, (float)source_box->height / wlr_texture->height
-  );
-  wlr_matrix_multiply(sample_matrix, sample_matrix, inverse);
+  if (wlr_texture != NULL) {
+    wlr_matrix_identity(sample_matrix);
+    wlr_matrix_translate(
+        sample_matrix, (float)source_box->x / wlr_texture->width, (float)source_box->y / wlr_texture->height
+    );
+    wlr_matrix_scale(
+        sample_matrix, (float)source_box->width / wlr_texture->width, (float)source_box->height / wlr_texture->height
+    );
+    wlr_matrix_multiply(sample_matrix, sample_matrix, inverse);
+    glUniformMatrix3fv(shader->sample_matrix, 1, GL_FALSE, sample_matrix);
+  }
   glUniformMatrix3fv(shader->tex_proj, 1, GL_FALSE, uv_matrix);
-  glUniformMatrix3fv(shader->sample_matrix, 1, GL_FALSE, sample_matrix);
   if (shader->kind == FX_EFFECT_WINDOW || shader->kind == FX_EFFECT_BACKDROP) {
     struct wlr_texture* raw = composite->raw_texture != NULL ? composite->raw_texture : wlr_texture;
     glUniform1i(shader->apply_mask, !composite->mask_disabled);
@@ -309,7 +313,7 @@ void fx_effect_draw(
     fx_pass_mark_updated(pass, box, draw->clip);
   }
   fx_draw_quads(box, draw->clip, shader->position);
-  if (shader->kind == FX_EFFECT_CURSOR && shader->cursor_tex >= 0) {
+  if (cursor && shader->cursor_tex >= 0) {
     glActiveTexture(GL_TEXTURE4);
     glBindTexture(GL_TEXTURE_2D, 0);
     glActiveTexture(GL_TEXTURE0);
@@ -331,4 +335,5 @@ void fx_effect_draw(
     glActiveTexture(GL_TEXTURE0);
   }
   TRACY_BOTH_ZONES_END;
+  return true;
 }

@@ -12,7 +12,7 @@ struct wlr_texture;
 // Where one run of a composite's program reads and writes. The composite
 // supplies the program and its other inputs; its boxes and clips are not used.
 struct fx_effect_draw {
-  struct wlr_texture* texture;
+  struct wlr_texture* texture;          // NULL for cursor sprites, which never sample the target
   struct wlr_box source_box;            // region of `texture` that maps onto `box`
   struct wlr_texture* previous_texture; // the program's previous result; NULL samples `texture`
   struct wlr_box box;                   // drawn box in the target
@@ -23,7 +23,7 @@ struct fx_effect_draw {
 };
 
 // Runs the program into the bound framebuffer.
-void fx_effect_draw(
+bool fx_effect_draw(
     struct fx_gles_render_pass* pass, const struct fx_effect_composite* composite, const struct fx_effect_draw* draw
 );
 

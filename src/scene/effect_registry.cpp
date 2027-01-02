@@ -213,6 +213,16 @@ vec4 animation(vec2 uv) {
     m_cursorActive = preset(cursorPreset(), EffectKind::Cursor) != nullptr && !m_ledger.suspended();
   }
 
+  void EffectRegistry::setCursorShape(int shape) {
+    if (m_cursorShape == shape) {
+      return;
+    }
+    m_cursorShape = shape;
+    if (m_cursorActive && fx_effect_shader_reads(preset(cursorPreset(), EffectKind::Cursor), "umbriel_cursor_shape")) {
+      applyOutputEffects();
+    }
+  }
+
   void EffectRegistry::setAudio(const EffectAudio& audio) {
     if (m_audio == audio) {
       return;
@@ -343,16 +353,17 @@ vec4 animation(vec2 uv) {
     entry.code = preset.shader.code;
     entry.passes = preset.passes;
     entry.backdropInput = preset.backdropInput;
+    entry.sprite = preset.sprite;
     entry.still = Entry::stillBorder(preset);
     entry.shader.reset();
     if (preset.inert()) {
       return;
     }
+    const auto kind = preset.sprite ? FX_EFFECT_CURSOR_SPRITE : toFxKind(preset.kind);
     const auto compilePass = [&](const ShaderSource& source) {
       const std::string label = source.file.empty() ? "effects.preset." + preset.name : source.file.string();
       return std::unique_ptr<fx_effect_shader, decltype(&fx_effect_shader_unref)>{
-          fx_effect_shader_create(m_renderer, toFxKind(preset.kind), source.code.c_str(), label.c_str()),
-          fx_effect_shader_unref
+          fx_effect_shader_create(m_renderer, kind, source.code.c_str(), label.c_str()), fx_effect_shader_unref
       };
     };
     entry.shader = compilePass(preset.shader);

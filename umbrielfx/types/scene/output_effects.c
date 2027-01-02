@@ -1,6 +1,7 @@
 #include "types/scene/output_effects.h"
 
 #include "render/fx_renderer/fx_renderer.h"
+#include "render/fx_renderer/pass/effect_draw.h"
 #include "types/scene/effect_damage.h"
 #include "types/scene/effects.h"
 #include "types/scene/render_capture.h"
@@ -49,8 +50,15 @@ static void cursor_image_renderer_destroy(struct wl_listener* listener, void* da
   cursor_image_reset(cache);
 }
 
+static bool is_sprite(const struct fx_effect_shader* shader) {
+  return shader != NULL && shader->kind == FX_EFFECT_CURSOR_SPRITE;
+}
+
 static void scene_output_effects_destroy(struct wlr_addon* addon) {
   struct scene_output_effects* effects = wl_container_of(addon, effects, addon);
+  if (is_sprite(effects->cursor)) {
+    wlr_output_lock_software_cursors(effects->output->output, false);
+  }
   cursor_image_reset(&effects->cursor_image);
   output_effects_release_capture(effects->output);
   effects->output->output_effects_configured = false;
@@ -189,6 +197,10 @@ struct wlr_box output_effects_cursor_box(const struct scene_output_effects* effe
       .width = 2 * r + 1,
       .height = 2 * r + 1,
   };
+  // A sprite has a fixed canvas even when it uses motion to deform the pointer.
+  if (is_sprite(effects->cursor)) {
+    return box;
+  }
   for (unsigned i = 0; i < effects->motion_count; ++i) {
     const int x = (int)floor(effects->motion[i].x - output->x) - r;
     const int y = (int)floor(effects->motion[i].y - output->y) - r;
@@ -266,13 +278,13 @@ static bool cursor_image_replace(struct scene_cursor_image* cache, struct wlr_ou
 // Sample once before damage is consumed, outside any output render pass. A
 // hardware plane and a software cursor both retain the original texture here.
 // No source texture or client buffer is held across frames.
-void output_effects_update_cursor_image(struct scene_output_effects* effects) {
+static bool update_cursor_image(struct scene_output_effects* effects) {
   const struct fx_effect_shader* shader = effects->cursor;
   if (!effects->pointer_visible
       || shader == NULL
       || shader->renderer == NULL
-      || (shader->cursor_tex < 0 && shader->cursor_size < 0 && shader->cursor_hotspot < 0)) {
-    return;
+      || (!is_sprite(shader) && shader->cursor_tex < 0 && shader->cursor_size < 0 && shader->cursor_hotspot < 0)) {
+    return false;
   }
   struct wlr_output* output = effects->output->output;
   struct scene_cursor_image* cache = &effects->cursor_image;
@@ -293,17 +305,27 @@ void output_effects_update_cursor_image(struct scene_output_effects* effects) {
         memcmp(image->size, size, sizeof(size)) != 0 || memcmp(image->hotspot, hotspot, sizeof(hotspot)) != 0;
     if (shader->cursor_tex >= 0 && !cursor_image_matches(cache, cursor)) {
       if (!cursor_image_replace(cache, cursor)) {
-        return;
+        return false;
       }
     } else if (!geometry_changed) {
-      return;
+      return true;
     }
     memcpy(image->size, size, sizeof(size));
     memcpy(image->hotspot, hotspot, sizeof(hotspot));
     output_effects_damage_cursor(effects);
-    return;
+    return true;
   }
-  // Hidden or cleared: keep the last successful image and its geometry together.
+  return false;
+}
+
+void output_effects_update_cursor_image(struct scene_output_effects* effects) {
+  // Trails may reuse their last image. A live sprite must disappear when the
+  // client clears the pointer, and fall back to wlroots on a failed copy.
+  const bool ready = update_cursor_image(effects) && is_sprite(effects->cursor);
+  if (ready != effects->sprite_ready) {
+    effects->sprite_ready = ready;
+    output_effects_damage_cursor(effects);
+  }
 }
 
 bool wlr_scene_output_cursor_motion_active(struct wlr_scene_output* output) {
@@ -379,6 +401,12 @@ void wlr_scene_output_set_cursor_effect(
   output_effects_damage_cursor(effects);
   // Pointer updates are dropped without a program, so a new one waits for the next push.
   if (effects->cursor != shader) {
+    // Hold our own software lock so the hardware plane cannot draw the
+    // original above a replacement. Other users (zoom, HDR) retain theirs.
+    if (is_sprite(effects->cursor) != is_sprite(shader)) {
+      wlr_output_lock_software_cursors(output->output, is_sprite(shader));
+    }
+    effects->sprite_ready = false;
     // A metadata-only program can leave a nonzero size with no texture.
     if (shader == NULL || shader->cursor_tex < 0 || effects->cursor_image.image.texture == NULL) {
       cursor_image_reset(&effects->cursor_image);
@@ -526,19 +554,19 @@ bool scene_entries_classify_effects(
 
 // Runs one output slot in place over `logical_box` of what the target holds.
 // Nothing runs when the damage misses the box, so feedback history carries over.
-static void render_output_effect(
+static bool render_output_effect(
     struct fx_effect_shader* shader, const struct fx_animation_parameters* parameters,
     struct fx_animation_history* history, const struct wlr_box* logical_box, const float* pointer,
     const struct fx_cursor_input* cursor_input, const struct render_data* data
 ) {
   struct fx_gles_render_pass* pass = fx_get_render_pass(data->render_pass);
   if (shader == NULL || shader->renderer != pass->buffer->renderer) {
-    return;
+    return false;
   }
   struct wlr_box box = *logical_box;
   transform_output_box(&box, data);
   if (!region_touches_box(&data->damage, &box)) {
-    return;
+    return true;
   }
   const struct fx_effect_composite composite = {
       .shader = shader,
@@ -556,21 +584,22 @@ static void render_output_effect(
       .pointer = pointer,
       .cursor_input = cursor_input,
   };
+  if (is_sprite(shader)) {
+    // Blend directly over the output. No full-frame scratch or desktop readback.
+    const struct fx_effect_draw draw = {
+        .box = box,
+        .clip = &data->damage,
+        .projection = pass->projection_matrix,
+        .blend = true,
+        .mark_updated = true,
+    };
+    return fx_effect_draw(pass, &composite, &draw);
+  }
   fx_render_pass_effect_in_place(pass, &composite);
+  return true;
 }
 
-// The screen slot, then the cursor slot over its result.
-void render_output_effects(struct scene_output_effects* effects, const struct render_data* data) {
-  if (effects == NULL || (data->effect_capture && !data->include_capture_effects)) {
-    return;
-  }
-  const struct wlr_box whole = {.width = data->logical.width, .height = data->logical.height};
-  render_output_effect(
-      effects->screen, &effects->screen_parameters, &effects->screen_history, &whole, NULL, NULL, data
-  );
-  if (effects->cursor == NULL || !effects->pointer_visible) {
-    return;
-  }
+static bool render_cursor_program(struct scene_output_effects* effects, const struct render_data* data) {
   const struct wlr_box box = output_effects_cursor_box(effects, data->logical.width, data->logical.height);
   const float pointer[2] = {
       box.width > 0 ? (float)((effects->pointer_x - effects->output->x - box.x) / box.width) : 0,
@@ -592,7 +621,30 @@ void render_output_effects(struct scene_output_effects* effects, const struct re
       }
     }
   }
-  render_output_effect(effects->cursor, &parameters, &effects->cursor_history, &box, pointer, &path, data);
+  return render_output_effect(effects->cursor, &parameters, &effects->cursor_history, &box, pointer, &path, data);
+}
+
+// The screen slot, then the cursor slot over its result.
+void render_output_effects(struct scene_output_effects* effects, const struct render_data* data) {
+  if (effects == NULL || (data->effect_capture && !data->include_capture_effects)) {
+    return;
+  }
+  const struct wlr_box whole = {.width = data->logical.width, .height = data->logical.height};
+  render_output_effect(
+      effects->screen, &effects->screen_parameters, &effects->screen_history, &whole, NULL, NULL, data
+  );
+  if (effects->cursor != NULL && effects->pointer_visible && !is_sprite(effects->cursor)) {
+    render_cursor_program(effects, data);
+  }
+}
+
+void render_output_cursors(struct scene_output_effects* effects, const struct render_data* data) {
+  if (effects != NULL && is_sprite(effects->cursor) && (!data->effect_capture || data->include_capture_effects)) {
+    if (!effects->pointer_visible || (effects->sprite_ready && render_cursor_program(effects, data))) {
+      return;
+    }
+  }
+  wlr_output_add_software_cursors_to_render_pass(data->output->output, data->render_pass, &data->damage);
 }
 
 void render_output_zoom(struct scene_output_effects* effects, const struct render_data* data) {

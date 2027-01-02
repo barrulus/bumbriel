@@ -27,6 +27,7 @@ struct scene_output_effects {
   struct fx_animation_history cursor_history;
   struct scene_cursor_image cursor_image;
   int cursor_radius;
+  bool sprite_ready; // valid live source this frame, never a retained trail image
   uint64_t motion_time;
   unsigned motion_count;
   struct {
@@ -59,6 +60,9 @@ bool scene_entries_classify_effects(
     struct render_data* data, const struct scene_output_effects* output_effects, bool capture_pending
 );
 void render_output_effects(struct scene_output_effects* effects, const struct render_data* data);
+
+// Draws either the replacement sprite or the normal software cursor, never both.
+void render_output_cursors(struct scene_output_effects* effects, const struct render_data* data);
 
 // Magnifies what the target holds, software cursors included.
 void render_output_zoom(struct scene_output_effects* effects, const struct render_data* data);

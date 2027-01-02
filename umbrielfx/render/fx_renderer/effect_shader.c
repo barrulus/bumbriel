@@ -215,6 +215,15 @@ static const char kCursorSection[] =
 static const char kCursorSuffix[] =
     "\nvoid main() { gl_FragColor = mix(umbriel_sample(v_texcoord), cursor(v_texcoord), umbriel_mask(v_texcoord)); }\n";
 
+// Sprite coordinates are logical pixels relative to the click point. Both
+// procedural and sampled cursors return only their own premultiplied pixels.
+static const char kSpriteSection[] = "uniform int umbriel_cursor_shape;\n"
+                                     "vec4 umbriel_cursor_pixel(vec2 p) {\n"
+                                     "  return umbriel_sample_cursor(p / umbriel_size, vec2(0.0));\n"
+                                     "}\n";
+static const char kSpriteSuffix[] =
+    "\nvoid main() { gl_FragColor = cursor_sprite((v_texcoord - umbriel_pointer) * umbriel_size); }\n";
+
 static const char* kind_name(enum fx_effect_kind kind) {
   switch (kind) {
   case FX_EFFECT_ANIMATION:
@@ -231,6 +240,8 @@ static const char* kind_name(enum fx_effect_kind kind) {
     return "screen";
   case FX_EFFECT_CURSOR:
     return "cursor";
+  case FX_EFFECT_CURSOR_SPRITE:
+    return "cursor_sprite";
   }
   return "effect";
 }
@@ -268,6 +279,11 @@ static void kind_sections(enum fx_effect_kind kind, const char** section, const 
     *section = kMaskSection;
     *extra = kCursorSection;
     *suffix = kCursorSuffix;
+    return;
+  case FX_EFFECT_CURSOR_SPRITE:
+    *section = kCursorSection;
+    *extra = kSpriteSection;
+    *suffix = kSpriteSuffix;
     return;
   }
   *section = "";
@@ -679,7 +695,15 @@ struct fx_effect_shader* fx_effect_shader_create(
   shader->size = glGetUniformLocation(shader->program, "umbriel_size");
   shader->scale = glGetUniformLocation(shader->program, "umbriel_scale");
   shader->expand = glGetUniformLocation(shader->program, "umbriel_expand");
-  if (kind == FX_EFFECT_CURSOR) {
+  // Sprite draws have no desktop texture or feedback buffer. Reject accidental
+  // use at load time so the compositor falls back to the original pointer.
+  if (kind == FX_EFFECT_CURSOR_SPRITE && (shader->tex >= 0 || shader->previous_tex >= 0 || shader->incoming_tex >= 0)) {
+    wlr_log(WLR_ERROR, "Cursor sprite '%s' cannot sample the scene or previous frame", shader->label);
+    wlr_egl_restore_context(&previous);
+    fx_effect_shader_unref(shader);
+    return NULL;
+  }
+  if (kind == FX_EFFECT_CURSOR || kind == FX_EFFECT_CURSOR_SPRITE) {
     shader->cursor_tex = glGetUniformLocation(shader->program, "umbriel_cursor_image");
     shader->cursor_size = glGetUniformLocation(shader->program, "umbriel_cursor_size");
     shader->cursor_hotspot = glGetUniformLocation(shader->program, "umbriel_cursor_hotspot");

@@ -27,6 +27,8 @@ namespace umbriel {
       std::function<void()> restored;
       // A new theme was loaded. The previous manager's images are gone once this returns.
       std::function<void(wlr_xcursor_manager*)> themeChanged;
+      // A named shape from cursor-shape-v1, or zero for a client image or unknown name.
+      std::function<void(int)> shapeChanged;
       // Whether a surface belongs to the X server, whose cursors are matched against the theme.
       std::function<bool(const wlr_surface*)> fromXwayland;
     };

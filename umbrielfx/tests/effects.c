@@ -6302,6 +6302,105 @@ static const struct wlr_buffer_impl cursor_pixels_impl = {
     .end_data_ptr_access = cursor_pixels_done,
 };
 
+static bool test_cursor_sprite(struct fixture* fixture) {
+  struct wlr_scene* scene = wlr_scene_create();
+  struct wlr_scene_output* output = wlr_scene_output_create(scene, fixture->output);
+  wlr_scene_rect_create(&scene->tree, TEST_WIDTH, TEST_HEIGHT, (float[]){0, 0, 0, 1});
+  struct fx_effect_shader* procedural = fx_effect_shader_create(
+      fixture->renderer, FX_EFFECT_CURSOR_SPRITE,
+      "vec4 cursor_sprite(vec2 p) { return length(p) < 1.0 ? vec4(0.5,0.0,0.0,0.5) : vec4(0.0); }", "procedural-pointer"
+  );
+  struct fx_effect_shader* recolour = fx_effect_shader_create(
+      fixture->renderer, FX_EFFECT_CURSOR_SPRITE, "vec4 cursor_sprite(vec2 p) { return umbriel_cursor_pixel(p).bgra; }",
+      "recolour-pointer"
+  );
+  struct fx_effect_shader* invalid = fx_effect_shader_create(
+      fixture->renderer, FX_EFFECT_CURSOR_SPRITE, "vec4 cursor_sprite(vec2 p) { return umbriel_sample(p); }",
+      "invalid-sprite-input"
+  );
+  bool ok = check(procedural && recolour && !invalid, "sprite accepts procedural and cursor inputs only");
+  fx_effect_shader_unref(invalid);
+  struct cursor_pixels pixels = {.pixels = {{0, 0xff00ff00, 0xffff0000}, {0, 0xff0000ff, 0xffffffff}}};
+  wlr_buffer_init(&pixels.base, &cursor_pixels_impl, 3, 2);
+  struct wlr_output_cursor sprite = {
+      .output = fixture->output,
+      .x = 8,
+      .y = 8,
+      .width = 2,
+      .height = 2,
+      .visible = true,
+      .enabled = true,
+      .hotspot_x = 1,
+      .src_box = {1, 0, 2, 2},
+      .texture = wlr_texture_from_buffer(fixture->renderer, &pixels.base),
+  };
+  wl_list_insert(&fixture->output->cursors, &sprite.link);
+  ok &= check(sprite.texture != NULL, "client texture");
+  if (!ok) {
+    goto finish;
+  }
+  wlr_scene_output_set_cursor_effect(output, procedural, NULL, 3);
+  wlr_scene_output_set_effect_pointer(output, 8, 8, true);
+  struct scene_output_effects* effects = scene_output_effects_get(output, false);
+  struct wlr_output_state state;
+  uint8_t pixel[4];
+  struct wlr_buffer* frame = fixture_render_scene_with_options(
+      fixture, output, &state, (struct wlr_scene_output_state_options){.effect_capture_pending = true}
+  );
+  ok &= check(frame && fixture->output->software_cursor_locks == 1, "replacement locks the software cursor")
+      && check(effects->cursor_image.image.texture == NULL, "procedural sprites make no texture copy")
+      && fixture_read_display_pixel(fixture, frame, 8, 8, pixel)
+      && is_colour(pixel, 128, 0, 0, "premultiplied sprite replaces the original at the hotspot")
+      && fixture_read_display_pixel(fixture, frame, 8, 9, pixel)
+      && is_colour(pixel, 0, 0, 0, "no original pointer underneath transparent pixels")
+      && fixture_read_pixel(fixture, frame, 8, 9, pixel)
+      && is_colour(pixel, 255, 255, 255, "unfiltered capture keeps the original pointer");
+  wlr_buffer_unlock(frame);
+  wlr_output_state_finish(&state);
+
+  wlr_scene_output_set_cursor_effect(output, recolour, NULL, 3);
+  wlr_scene_output_set_effect_pointer(output, 8, 8, true);
+  frame = fixture_render_scene(fixture, output, &state);
+  ok &= check(frame && fixture->output->software_cursor_locks == 1, "switching sprites keeps one lock")
+      && fixture_read_pixel(fixture, frame, 8, 8, pixel)
+      && is_colour(pixel, 0, 0, 255, "red hotspot shaded blue")
+      && fixture_read_pixel(fixture, frame, 7, 9, pixel)
+      && is_colour(pixel, 255, 0, 0, "hotspot offset and crop are preserved");
+  wlr_buffer_unlock(frame);
+  wlr_output_state_finish(&state);
+
+  fixture->output->scale = 2;
+  wlr_scene_output_set_effect_pointer(output, 4, 4, true);
+  frame = render_transformed(fixture, output, 2, WL_OUTPUT_TRANSFORM_90);
+  ok &= check(frame != NULL, "transformed sprite")
+      && read_logical(fixture, frame, WL_OUTPUT_TRANSFORM_90, 4.25f, 4.25f, pixel)
+      && is_colour(pixel, 0, 0, 255, "rotation and scale preserve the sprite hotspot");
+  wlr_buffer_unlock(frame);
+  fixture->output->scale = 1;
+
+  sprite.enabled = false;
+  wlr_scene_output_set_effect_pointer(output, 8, 8, true);
+  frame = fixture_render_scene(fixture, output, &state);
+  ok &= check(frame && !effects->sprite_ready, "client clear invalidates the sprite")
+      && fixture_read_pixel(fixture, frame, 8, 8, pixel)
+      && is_colour(pixel, 0, 0, 0, "a retained snapshot cannot resurrect a hidden cursor");
+  wlr_buffer_unlock(frame);
+  wlr_output_state_finish(&state);
+  wlr_scene_output_set_cursor_effect(output, NULL, NULL, 0);
+  ok &= check(fixture->output->software_cursor_locks == 0, "detaching releases the software lock");
+  wlr_scene_output_set_cursor_effect(output, procedural, NULL, 3);
+finish:
+  wl_list_remove(&sprite.link);
+  if (sprite.texture != NULL) {
+    wlr_texture_destroy(sprite.texture);
+  }
+  wlr_buffer_drop(&pixels.base);
+  fx_effect_shader_unref(procedural);
+  fx_effect_shader_unref(recolour);
+  wlr_scene_node_destroy(&scene->tree.node);
+  return check(fixture->output->software_cursor_locks == 0, "scene teardown releases the lock") && ok;
+}
+
 static bool test_cursor_image(struct fixture* fixture) {
   struct wlr_scene* scene = wlr_scene_create();
   struct wlr_scene_output* output = wlr_scene_output_create(scene, fixture->output);
@@ -7824,6 +7923,8 @@ int main(int argc, char* argv[]) {
     ok = test_audio_spectrum(&fixture);
   } else if (strcmp(argv[1], "cursor-image") == 0) {
     ok = test_cursor_image(&fixture);
+  } else if (strcmp(argv[1], "cursor-sprite") == 0) {
+    ok = test_cursor_sprite(&fixture);
   } else if (strcmp(argv[1], "output-effects") == 0) {
     ok = test_output_effects(&fixture);
     ok &= test_audio_inputs(&fixture);

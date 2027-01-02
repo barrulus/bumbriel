@@ -3168,7 +3168,7 @@ static bool scene_output_build_state(
   }
 
   if (!cursors_drawn) {
-    wlr_output_add_software_cursors_to_render_pass(output, render_pass, &render_data.damage);
+    render_output_cursors(output_effects, &render_data);
     render_output_zoom(output_effects, &render_data);
   }
 

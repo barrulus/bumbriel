@@ -179,7 +179,7 @@ bool scene_output_render_compositions(
     render_output_effects(output_effects, &clean);
     capture->failed = options->capture_exclusion && fx_pass->animation_failed;
   }
-  wlr_output_add_software_cursors_to_render_pass(scene_output->output, data->render_pass, &data->damage);
+  render_output_cursors(output_effects, &clean);
   render_output_zoom(output_effects, &clean);
   if (!capture->failed && fx_render_pass_save_effect_capture(fx_pass)) {
     fx_pass->output_buffer->effect_capture_owner = scene_output;
