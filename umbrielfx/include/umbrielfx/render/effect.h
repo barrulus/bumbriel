@@ -51,6 +51,7 @@ enum fx_effect_kind {
   FX_EFFECT_BACKDROP,
   FX_EFFECT_SCREEN,
   FX_EFFECT_CURSOR,
+  FX_EFFECT_CURSOR_SPRITE,
 };
 
 enum fx_uniform_type {
@@ -141,8 +142,8 @@ static inline struct fx_uniform* fx_parameters_add_uniform(
 }
 
 // Compilation happens with the renderer's context current. Sources provide the
-// kind's entry point (vec4 animation(vec2 uv), border, window, backdrop, screen, cursor),
-// not a main function, version, or precision declaration.
+// kind's entry point (including cursor_sprite for pointer-local draws).
+// The renderer supplies main, version and precision.
 struct fx_effect_shader*
 fx_effect_shader_create(struct wlr_renderer* renderer, enum fx_effect_kind kind, const char* source, const char* label);
 struct fx_effect_shader* fx_effect_shader_ref(struct fx_effect_shader* shader);
@@ -235,8 +236,9 @@ void wlr_scene_output_set_effect_capture_policy(struct wlr_scene_output* output,
 // Output effects shade the output in place after the scene, the screen slot
 // over the whole output, then the cursor slot over the square `radius` logical
 // px around the pointer (0: the whole output). Motion-history programs extend
-// that rectangle around retained samples. Software cursors draw above both. A
-// NULL shader removes the slot; NULL parameters are zeroed. Changing the
+// that rectangle around retained samples. A cursor sprite instead replaces
+// the software pointer within a fixed radius and holds a software cursor lock.
+// A NULL shader removes the slot; NULL parameters are zeroed. Changing the
 // program resets its feedback history. A cursor program draws nothing until
 // wlr_scene_output_set_effect_pointer runs after it is set: pointer updates
 // while no cursor program is set are dropped.

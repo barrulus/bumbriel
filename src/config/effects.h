@@ -112,6 +112,7 @@ namespace umbriel {
     std::string overlay = {}; // NOLINT(readability-redundant-member-init) border: names a window preset
     std::optional<BorderLight> light = std::nullopt; // border
     int radius = 0;                                  // cursor: 0-4096, 0 = whole output
+    bool sprite = false;                             // cursor: draw the pointer itself
     bool inert() const {
       if (shader.code.empty()) {
         return true;

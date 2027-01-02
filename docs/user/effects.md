@@ -40,6 +40,8 @@ Bundled presets:
 | `trail`        | cursor    | Noctalia-inspired purple, lavender and moon-yellow motion tail; include `cursor/trail/effect.toml`, then set `[effects] cursor = "trail"`. |
 | `trail-path`   | cursor    | Two-second curved tail coloured along its length; include `cursor/trail-path/effect.toml`, then set `[effects] cursor = "trail-path"`.     |
 | `echo`         | cursor    | Fading copies of the current pointer. Include `cursor/echo/effect.toml`, then set `[effects] cursor = "echo"`.                             |
+| `prism`        | cursor    | Procedural [shader cursor](#shader-cursors) with text and resize shapes.                                                                   |
+| `duotone`      | cursor    | [Shader cursor](#shader-cursors) that shades the current pointer in mint and violet.                                                       |
 
 [Capture protection](window-rules-behavior.md#hide-a-window-from-screenshots) always omits protected windows, regardless of `effects.in_capture`.
 
@@ -132,7 +134,7 @@ Where each kind draws:
 - **window** draws over each window in place, regardless of focus, including undecorated and fullscreen windows. It follows the window through opening, closing, moving, workspace switches, and the overview. A floating window with client-side decorations and `corner_radius = 0` has no rounding to mask against, so the effect also shades the transparent margin the client draws around such a window.
 - **backdrop** replaces the built-in blur behind a window or layer surface with a custom shader. Select a preset or pool for windows with `effects.backdrop` or a window rule's `backdrop_effect`. A [layer rule](layer-rules.md#backdrop-shaders) accepts a single preset. It works with built-in blur disabled and leaves the client contents above it. See [Backdrop shaders](#backdrop-shaders).
 - **screen** draws over the whole output after everything else, except the cursor effect and the software cursor.
-- **cursor** draws in a square of `radius` logical pixels around the pointer (`0` covers the whole output), after the screen effect, only on the output currently holding the pointer, clipped at that output's edges. It runs before the software cursor is drawn and never shades the cursor image, and never affects a hardware cursor. It hides when the compositor hides the pointer; a client that hides its own cursor image does not by itself turn the effect off. Motion-history shaders expand the rectangle to cover the retained path, with `radius` padding.
+- **cursor** draws in a square of `radius` logical pixels around the pointer (`0` covers the whole output), after the screen effect, only on the output currently holding the pointer, clipped at that output's edges. By default it draws beneath the original pointer. With [`sprite = true`](#shader-cursors) it draws the pointer itself. Compositor hiding suppresses both modes. Client hiding suppresses sprites. Ordinary motion trails expand the rectangle to cover the retained path with `radius` padding.
 
 The session lock detaches screen and cursor effects and never shades the lock surface.
 
@@ -156,6 +158,7 @@ Presets and pools share a namespace. Names must be non-empty, cannot be `off`, a
 | `light.intensity` | border           | `1.0`    | Light gain, 0 to 4.                                                                                                  |
 | `light.threshold` | border           | `0.5`    | Brightness a ring pixel needs before it emits, 0 to 1.                                                               |
 | `radius`          | cursor           | `0`      | Padding around the pointer (or retained motion path), 0 to 4096; `0` covers the output.                              |
+| `sprite`          | cursor           | `false`  | Draw the visible cursor with `cursor_sprite`. Changes the radius range to 1–512 and default to 64.                   |
 
 A border program that never reads `umbriel_time` keeps the regular shadow with `animated = true` too, unless it reads audio or feedback. The regular shadow ignores what the program draws; any other border's shadow follows it.
 
@@ -278,7 +281,7 @@ Unrelated reloads and renderer recovery retain assignments. Effects reloads prun
 
 ## Write a shader
 
-Sources are GLSL ES 1.00 fragment code without `#version`, `main`, or precision qualifiers. Each kind defines one entry point that receives `uv`, normalized over the drawn rectangle with `(0, 0)` at the top left, and returns premultiplied RGBA:
+Sources are GLSL ES 1.00 fragment code without `#version`, `main`, or precision qualifiers. Except for [shader cursors](#shader-cursors), each kind defines one entry point that receives `uv`, normalized over the drawn rectangle with `(0, 0)` at the top left, and returns premultiplied RGBA:
 
 | Kind      | Entry point               |
 | --------- | ------------------------- |
@@ -289,7 +292,7 @@ Sources are GLSL ES 1.00 fragment code without `#version`, `main`, or precision 
 | screen    | `vec4 screen(vec2 uv)`    |
 | cursor    | `vec4 cursor(vec2 uv)`    |
 
-Every kind sees:
+Shared inputs are listed below. [Shader cursors](#shader-cursors) omit scene and feedback sampling.
 
 | Name                               | Meaning                                                                                                                                                                                                                                                                          |
 | ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -304,7 +307,7 @@ Every kind sees:
 | `umbriel_audio_spectrum(position)` | Interpolated spectrum intensity from 0 to 1, or 0 without a feed. See [Audio input](#audio-input).                                                                                                                                                                               |
 | `umbriel_audio_available()`        | `1` while the feed has fresh snapshots, otherwise `0`. See [Audio input](#audio-input).                                                                                                                                                                                          |
 
-Animations add `umbriel_progress`, `umbriel_clamped_progress`, `umbriel_linear_progress`, `umbriel_direction`, and `umbriel_random_seed` ([Animation](animation.md#custom-effects)); workspace reveal shaders also read the incoming scene with `umbriel_sample_incoming(vec2 uv)` ([Workspace reveal](animation.md#workspace-reveal)). Borders add `umbriel_border_hole` (the client rectangle in `uv`), `umbriel_border_radius` (its corner radii in logical pixels), and `umbriel_border_distance(vec2 uv)`, the signed distance in logical pixels to the client rectangle, negative inside it; the client hole is always cut out of a border's result. Cursor effects add `umbriel_pointer`, the pointer position in `uv`. Motion-aware cursor shaders can read `umbriel_pointer_count` (0–8) and `umbriel_pointer_history[8]`, oldest first. Each `vec4` contains position in the same `uv` coordinates, age in seconds, and a reserved component. Samples expire after 300 ms; older samples are spaced approximately 32 ms apart while the newest tracks each motion event. The drawn rectangle encloses the samples plus `radius` padding, so use `umbriel_size` to calculate distances in logical pixels. History resets on hide, output crossing, lock and program changes. Reading motion history requests frames only while samples remain; reading `umbriel_time` still requests continuous frames. No history buffers are allocated for this input.
+Animations add `umbriel_progress`, `umbriel_clamped_progress`, `umbriel_linear_progress`, `umbriel_direction`, and `umbriel_random_seed` ([Animation](animation.md#custom-effects)); workspace reveal shaders also read the incoming scene with `umbriel_sample_incoming(vec2 uv)` ([Workspace reveal](animation.md#workspace-reveal)). Borders add `umbriel_border_hole` (the client rectangle in `uv`), `umbriel_border_radius` (its corner radii in logical pixels), and `umbriel_border_distance(vec2 uv)`, the signed distance in logical pixels to the client rectangle, negative inside it; the client hole is always cut out of a border's result. Cursor effects add `umbriel_pointer`, the pointer position in `uv`. Motion-aware cursor shaders can read `umbriel_pointer_count` (0–8) and `umbriel_pointer_history[8]`, oldest first. Each `vec4` contains position in the same `uv` coordinates, age in seconds, and a reserved component. Samples expire after 300 ms; older samples are spaced approximately 32 ms apart while the newest tracks each motion event. For trails the drawn rectangle encloses the samples plus `radius` padding, so use `umbriel_size` to calculate distances in logical pixels. History resets on hide, output crossing, lock and program changes. Reading motion history requests frames only while samples remain; reading `umbriel_time` still requests continuous frames. No history buffers are allocated for this input.
 
 For a longer tail, read `umbriel_pointer_path[64]` instead of `umbriel_pointer_history`. This opts into a two-second history with up to 64 samples at the same approximate 32 ms spacing. `umbriel_pointer_count` reports the active path length. The fourth component is a stable birth phase in seconds (wrapping every 60 seconds), useful for retaining a sample's colour and particle seed. Positions and ages have the same units as short history. Long paths follow the same expiry, damage, frame gating and reset rules.
 
@@ -318,7 +321,60 @@ Cursor shaders can stamp the current themed or client-provided cursor at earlier
 - `umbriel_cursor_size` and `umbriel_cursor_hotspot` are `vec2` values in logical pixels. The hotspot is measured from the top left. Both values start at zero. Choose a `radius` large enough to fit the whole image around the hotspot.
 - `umbriel_cursor_image` is the raw `sampler2D` with straight alpha, SDR-encoded RGB and the origin at the top left. Check `umbriel_cursor_size.x > 0.0` before sampling it directly. Use `#ifdef UMBRIEL_CURSOR_IMAGE` to guard these inputs on older builds.
 
-Each output keeps one copy only while the selected shader samples the image. Motion reuses it. A shape change updates the entire trail, including earlier samples. Clearing the cursor or failing to copy it (for example, if either dimension exceeds 1024 physical pixels) preserves the last successful image and hotspot. Hiding the pointer still hides the effect and clears motion history. Sampling leaves the hardware cursor available. As with other cursor effects, `in_capture` controls whether recordings include the trail.
+Each output keeps one copy only while the selected shader samples the image. Motion reuses it. A shape change updates the entire trail, including earlier samples. Clearing the cursor or failing to copy it (for example, if either dimension exceeds 1024 physical pixels) preserves the last successful image and hotspot. Hiding the pointer still hides the effect and clears motion history. Sampling in a trail leaves the hardware cursor available. As with other cursor effects, `in_capture` controls whether recordings include the trail.
+
+### Shader cursors
+
+In Bumbriel, set `sprite = true` on a cursor preset to draw the visible pointer in GLSL. The bundled [prism](../../examples/effects/cursor/prism/shader.glsl) draws a folded arrow with variants for links, text and resize handles. [Duotone](../../examples/effects/cursor/duotone/shader.glsl) recolours the current theme or client image, preserving its transparency.
+
+Add both presets to your existing includes and select one under `[effects]`. This example uses the NixOS module paths. For an installation under `/usr`, replace `/run/current-system/sw/share` with `/usr/share`.
+
+```toml
+[include]
+files = [
+  "/run/current-system/sw/share/umbriel/effects/cursor/prism/effect.toml",
+  "/run/current-system/sw/share/umbriel/effects/cursor/duotone/effect.toml",
+]
+
+[effects]
+cursor = "prism"
+```
+
+Switch with `umbriel msg effect-cursor-set duotone`, restore the configured selection with `umbriel msg effect-cursor-reset`, or use `umbriel msg effect-cursor-toggle` to see the unmodified pointer. Sprites share the cursor slot with trails. Selecting one replaces the other.
+
+#### Write a sprite
+
+Save this preset in your config and place `ring.glsl` next to it.
+
+```toml
+[effects.preset.ring]
+kind = "cursor"
+sprite = true
+shader = "ring.glsl"
+radius = 20
+```
+
+The entry point receives logical pixels relative to the click point. Positive x goes right and positive y goes down. Draw a ring with a contrasting centre at the hotspot in `ring.glsl`.
+
+```glsl
+vec4 cursor_sprite(vec2 p) {
+  float d = length(p);
+  float aa = 0.6 / umbriel_scale;
+  float ring = 1.0 - smoothstep(1.0 - aa, 1.0 + aa, abs(d - 10.0));
+  float dotAlpha = 1.0 - smoothstep(2.0 - aa, 2.0 + aa, d);
+  return vec4(vec3(0.3, 1.0, 0.8) * ring + vec3(dotAlpha), ring + dotAlpha);
+}
+```
+
+Select it with `umbriel msg effect-cursor-set ring`. Return premultiplied RGBA. Transparent pixels reveal the desktop. A fully transparent result hides the pointer until you toggle or change the preset.
+
+- `umbriel_cursor_pixel(p)` samples the source pointer relative to its hotspot. For example, `return umbriel_cursor_pixel(p * 0.5);` doubles the pointer size around the click point. Increase `radius` to accommodate it. A purely procedural shader skips the image copy.
+- `umbriel_cursor_shape` is the integer Wayland `cursor-shape-v1` value for a recognised name. Common values include default (1), link (4), text (9), grabbing (17) and resize (18–31). An unnamed client surface or unknown name gives 0. The shader chooses how to handle these images.
+- `radius` is 1–512 logical pixels and defaults to 64 for sprites. The canvas stays fixed at `2 * radius + 1` per side and clips at the output edge. Convert a motion sample to local pixels with `(sample.xy - umbriel_pointer) * umbriel_size`. Time, palette, audio and motion inputs work as for other cursor effects. Sprites cannot sample the desktop, incoming scene or previous frame.
+
+The compositor keeps ownership, input and hotspot handling unchanged. A hidden or cleared cursor suppresses the sprite. A compile error or failed source copy falls back to the ordinary cursor. Sprite mode uses software composition so the hardware plane cannot show a second pointer. Disabling the preset releases its software cursor lock.
+
+Screencopy and image-copy captures follow `effects.in_capture`. With the default `false`, a captured software pointer keeps its original appearance. Native screenshots that request a separate pointer image use the original image.
 
 ### Audio input
 

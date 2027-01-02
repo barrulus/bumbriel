@@ -4,9 +4,22 @@
 #include "core/seat_focus.h"
 #include "wlr.h"
 
+#include <string_view>
 #include <utility>
 
 namespace umbriel {
+
+  namespace {
+    int cursorShape(std::string_view name) {
+      for (int id = WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DEFAULT; id <= WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_ALL_RESIZE; ++id) {
+        const char* candidate = wlr_cursor_shape_v1_name(static_cast<wp_cursor_shape_device_v1_shape>(id));
+        if (candidate != nullptr && name == candidate) {
+          return id;
+        }
+      }
+      return 0;
+    }
+  } // namespace
 
   CursorImage::CursorImage(wlr_cursor* cursor, wl_event_loop* loop, const SeatFocus& seat, Hooks hooks)
       : m_cursor(cursor), m_loop(loop), m_seat(seat), m_hooks(std::move(hooks)), m_client(*this, m_hooks.fromXwayland) {
@@ -132,7 +145,10 @@ namespace umbriel {
       wlr_cursor_set_surface(m_cursor, surface, hotspotX, hotspotY);
     }
     m_shownTheme = nullptr;
-    m_shownName.clear();
+    if (!m_shownName.empty()) {
+      m_shownName.clear();
+      m_hooks.shapeChanged(0);
+    }
   }
 
   void CursorImage::setNamed(const char* name) {
@@ -145,7 +161,10 @@ namespace umbriel {
       }
     }
     m_shownTheme = m_theme;
-    m_shownName = name;
+    if (m_shownName != name) {
+      m_shownName = name;
+      m_hooks.shapeChanged(cursorShape(m_shownName));
+    }
   }
 
   void CursorImage::setOverride(const char* name) {

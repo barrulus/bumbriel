@@ -1,0 +1,5 @@
+[effects.preset.duotone]
+kind = "cursor"
+sprite = true
+shader = "shader.glsl"
+radius = 64

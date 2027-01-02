@@ -62,6 +62,7 @@ namespace umbriel {
                     },
                 .restored = [this] { m_focus.refresh(); },
                 .themeChanged = m_hooks.themeChanged,
+                .shapeChanged = [this](int shape) { m_scene.effects.setCursorShape(shape); },
                 .fromXwayland = m_hooks.fromXwayland,
             }
         ),

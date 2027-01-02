@@ -434,6 +434,7 @@ if build_tests
     'corner-shape',
     'rounded-texture',
     'cursor-image',
+    'cursor-sprite',
     'output-effects',
     'audio-spectrum',
   ]

@@ -122,6 +122,8 @@ namespace umbriel {
     // Prepared programs and retained snapshots both keep rendering requirements alive.
     bool persistentReferenced() const { return m_persistentReferenced || m_retainedPersistent > 0; }
     bool inPlaceReferenced() const { return m_inPlaceReferenced || m_retainedInPlace > 0; }
+    void setCursorShape(int shape);
+    int cursorShape() const { return m_cursorShape; }
     // Pointer motion reaches outputs only while the selected cursor effect is active.
     bool cursorEffectActive() const { return m_cursorActive; }
     std::string_view cursorPreset() const { return m_hooks.cursorPreset(); }
@@ -161,6 +163,7 @@ namespace umbriel {
       std::string code;
       std::vector<ShaderSource> passes;
       BackdropInput backdropInput;
+      bool sprite = false;
       bool still = false;                       // a border preset that holds umbriel_time
       std::shared_ptr<fx_effect_shader> shader; // null once compilation failed
 
@@ -168,6 +171,7 @@ namespace umbriel {
         return kind == preset.kind
             && code == preset.shader.code
             && passes == preset.passes
+            && sprite == preset.sprite
             && backdropInput == preset.backdropInput
             && still == stillBorder(preset);
       }
@@ -202,6 +206,7 @@ namespace umbriel {
     bool m_deformationCompiled = false;
     bool m_persistentReferenced = false;
     bool m_inPlaceReferenced = false;
+    int m_cursorShape = 0;
     bool m_cursorActive = false;
     unsigned m_retainedPersistent = 0;
     unsigned m_retainedInPlace = 0;

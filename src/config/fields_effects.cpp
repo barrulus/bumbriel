@@ -161,7 +161,11 @@ namespace umbriel {
           break;
         }
         case EffectKind::Cursor:
-          keys.integer("radius", 0, 4096, preset.radius);
+          keys.boolean("sprite", preset.sprite);
+          if (preset.sprite) {
+            preset.radius = 64;
+          }
+          keys.integer("radius", preset.sprite ? 1 : 0, preset.sprite ? 512 : 4096, preset.radius);
           break;
         case EffectKind::Backdrop:
           keys.sub("backdrop_input", [&](Section& input) {
@@ -341,6 +345,7 @@ namespace umbriel {
                 add("light.spread", KeyDescription("int").withRange(1, 256));
                 add("light.intensity", KeyDescription("float").withRange(0.0, 4.0));
                 add("light.threshold", KeyDescription("float").withRange(0.0, 1.0));
+                add("sprite", KeyDescription("bool"));
                 add("radius", KeyDescription("int").withRange(0, 4096));
                 return keys;
               }()

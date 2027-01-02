@@ -5290,7 +5290,7 @@ UMBRIEL_TEST(bundledEffectPresetsDefineWithoutSelecting) {
   std::string includes = "[include]\nfiles = [\n";
   for (const char* effect :
        {"animation/reveal", "animation/squash", "border/pulse", "frame/crt", "window/scanlines", "screen/vignette",
-        "cursor/glow"}) {
+        "cursor/glow", "cursor/prism", "cursor/duotone"}) {
     includes += std::format("  \"{}/examples/effects/{}/effect.toml\",\n", UMBRIEL_SOURCE_ROOT, effect);
   }
   includes += "]\n";
@@ -5301,12 +5301,16 @@ UMBRIEL_TEST(bundledEffectPresetsDefineWithoutSelecting) {
   CHECK(!containsDiagnostic(store, "unknown key"));
   CHECK(!containsDiagnostic(store, "cannot read shader"));
   const auto& effects = store.config().effects;
-  CHECK_EQ(effects.presets.size(), size_t{7});
+  CHECK_EQ(effects.presets.size(), size_t{9});
   CHECK(effects.border.empty() && effects.window.empty() && effects.screen.empty() && effects.cursor.empty());
   const umbriel::EffectPreset* pulse = umbriel::findEffectPreset(effects, "pulse");
   CHECK(pulse != nullptr && pulse->kind == umbriel::EffectKind::Border && pulse->light.has_value());
   const umbriel::EffectPreset* glow = umbriel::findEffectPreset(effects, "glow");
-  CHECK(glow != nullptr && glow->kind == umbriel::EffectKind::Cursor && glow->radius > 0);
+  CHECK(glow != nullptr && glow->kind == umbriel::EffectKind::Cursor && glow->radius > 0 && !glow->sprite);
+  for (const char* name : {"prism", "duotone"}) {
+    const auto* preset = umbriel::findEffectPreset(effects, name);
+    CHECK(preset != nullptr && preset->kind == umbriel::EffectKind::Cursor && preset->sprite && preset->radius == 64);
+  }
 }
 
 UMBRIEL_TEST(effectPoolsPreserveDeclarationsAcrossNestedIncludesAndValidateMembersSafely) {
