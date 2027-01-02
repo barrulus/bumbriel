@@ -82,6 +82,7 @@ umbrielfx_sources = files(
   'types/scene/linked_node.c',
   'types/scene/live_blur_cache.c',
   'types/scene/output_color.c',
+  'types/scene/cursor_plane.c',
   'types/scene/output_effects.c',
   'types/scene/output_layout.c',
   'types/scene/output_pass.c',

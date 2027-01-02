@@ -532,6 +532,10 @@ namespace umbriel {
       ScanoutObserver::SceneCommit observation(m_scanout, state);
       committed = wlr_output_commit_state(wlr(), &state);
     }
+    if (!committed) {
+      // A rejected atomic commit may implicate a new plane. A failed scene build cannot.
+      wlr_scene_output_cursor_plane_failed(sceneOutput());
+    }
     wlr_output_state_finish(&state);
 
     if (m_presentation.recordFrame(flip, committed)) {

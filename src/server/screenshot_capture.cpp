@@ -46,11 +46,11 @@ namespace umbriel {
   void ScreenshotCapture::place(const DesktopOutput& output) { add(output).box = outputBox(output); }
 
   void ScreenshotCapture::freezePointer(const wlr_output& output, const wlr_cursor& cursor) {
-    wlr_output_cursor* sprite = nullptr;
-    wl_list_for_each(sprite, &output.cursors, link) {
-      if (!sprite->visible || !sprite->enabled || sprite->texture == nullptr) {
-        continue;
-      }
+    const auto* desktop = DesktopOutput::from(&output);
+    if (desktop == nullptr) {
+      return;
+    }
+    if (auto* sprite = umbrielfx_scene_cursor_source(desktop->sceneOutput())) {
       // Keep the cursor image and hotspot from the same instant as the captured scene.
       m_pointer.reset(umbrielfx_cursor_snapshot(sprite));
       if (m_pointer && wlr_buffer_get_dmabuf(m_pointer.get(), &m_pointerDma)) {
@@ -60,7 +60,6 @@ namespace umbriel {
             sprite->height / scale
         };
       }
-      return;
     }
   }
 

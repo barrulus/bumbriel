@@ -26,6 +26,18 @@ struct scene_output_effects {
   struct fx_animation_parameters cursor_parameters;
   struct fx_animation_history cursor_history;
   struct scene_cursor_image cursor_image;
+  // The input cursor remains the source for client changes and clean captures.
+  struct wlr_output_cursor* sprite_plane;
+  bool sprite_locked, sprite_dirty;
+  enum {
+    SPRITE_PLANE_READY,             // eligible or already committed
+    SPRITE_PLANE_UPLOADED,          // awaiting the first commit of a new image
+    SPRITE_PLANE_WAIT_FOR_SOFTWARE, // require one successful software frame
+    SPRITE_PLANE_RETRY,             // one remaining attempt until hardware commits
+    SPRITE_PLANE_REJECTED,          // wait for a visibility, policy or geometry change
+  } sprite_status;
+  float plane_scale;
+  enum wl_output_transform plane_transform;
   int cursor_radius;
   bool sprite_ready; // valid live source this frame, never a retained trail image
   uint64_t motion_time;
@@ -49,7 +61,13 @@ void scene_reset_capture_histories(struct wlr_scene* scene, struct wlr_output* o
 
 struct wlr_box output_effects_cursor_box(const struct scene_output_effects* effects, int width, int height);
 
-void output_effects_update_cursor_image(struct scene_output_effects* effects);
+void output_effects_update_cursor_image(struct scene_output_effects* effects, bool software);
+
+void sprite_plane_reset(struct scene_output_effects* effects, bool lock);
+void sprite_plane_committed(struct wlr_scene_output* output, const struct wlr_output_state* state);
+void sprite_plane_move(struct scene_output_effects* effects);
+void sprite_plane_update(struct scene_output_effects* effects, bool software);
+bool render_cursor_program(struct scene_output_effects* effects, const struct render_data* data, bool plane);
 
 bool output_effects_active(const struct scene_output_effects* effects);
 

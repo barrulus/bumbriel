@@ -7,6 +7,7 @@
 #include "types/scene/render_capture.h"
 #include "types/wlr_scene.h"
 #include "umbrielfx/render/pass.h"
+#include "umbrielfx/types/scene_capture.h"
 #include "umbrielfx/types/wlr_scene.h"
 
 #include <math.h>
@@ -56,9 +57,7 @@ static bool is_sprite(const struct fx_effect_shader* shader) {
 
 static void scene_output_effects_destroy(struct wlr_addon* addon) {
   struct scene_output_effects* effects = wl_container_of(addon, effects, addon);
-  if (is_sprite(effects->cursor)) {
-    wlr_output_lock_software_cursors(effects->output->output, false);
-  }
+  sprite_plane_reset(effects, false);
   cursor_image_reset(&effects->cursor_image);
   output_effects_release_capture(effects->output);
   effects->output->output_effects_configured = false;
@@ -275,6 +274,20 @@ static bool cursor_image_replace(struct scene_cursor_image* cache, struct wlr_ou
   return true;
 }
 
+struct wlr_output_cursor* umbrielfx_scene_cursor_source(struct wlr_scene_output* output) {
+  const struct scene_output_effects* effects = scene_output_effects_get(output, false);
+  struct wlr_output_cursor* cursor;
+  wl_list_for_each(cursor, &output->output->cursors, link) {
+    if ((effects == NULL || cursor != effects->sprite_plane)
+        && cursor->enabled
+        && cursor->visible
+        && cursor->texture != NULL) {
+      return cursor;
+    }
+  }
+  return NULL;
+}
+
 // Sample once before damage is consumed, outside any output render pass. A
 // hardware plane and a software cursor both retain the original texture here.
 // No source texture or client buffer is held across frames.
@@ -288,42 +301,40 @@ static bool update_cursor_image(struct scene_output_effects* effects) {
   }
   struct wlr_output* output = effects->output->output;
   struct scene_cursor_image* cache = &effects->cursor_image;
-  struct wlr_output_cursor* cursor;
-  wl_list_for_each(cursor, &output->cursors, link) {
-    if (!cursor->enabled
-        || !cursor->visible
-        || cursor->texture == NULL
-        || cursor->texture->renderer != output->renderer
-        || !wlr_texture_is_fx(cursor->texture)) {
-      continue;
+  struct wlr_output_cursor* cursor = umbrielfx_scene_cursor_source(effects->output);
+  if (cursor == NULL || cursor->texture->renderer != output->renderer || !wlr_texture_is_fx(cursor->texture)) {
+    return false;
+  }
+  struct fx_cursor_image* image = &cache->image;
+  const float scale = output->scale;
+  const float size[] = {cursor->width / scale, cursor->height / scale};
+  const float hotspot[] = {cursor->hotspot_x / scale, cursor->hotspot_y / scale};
+  const bool geometry_changed =
+      memcmp(image->size, size, sizeof(size)) != 0 || memcmp(image->hotspot, hotspot, sizeof(hotspot)) != 0;
+  if (shader->cursor_tex >= 0 && !cursor_image_matches(cache, cursor)) {
+    if (!cursor_image_replace(cache, cursor)) {
+      return false;
     }
-    struct fx_cursor_image* image = &cache->image;
-    const float scale = output->scale;
-    const float size[] = {cursor->width / scale, cursor->height / scale};
-    const float hotspot[] = {cursor->hotspot_x / scale, cursor->hotspot_y / scale};
-    const bool geometry_changed =
-        memcmp(image->size, size, sizeof(size)) != 0 || memcmp(image->hotspot, hotspot, sizeof(hotspot)) != 0;
-    if (shader->cursor_tex >= 0 && !cursor_image_matches(cache, cursor)) {
-      if (!cursor_image_replace(cache, cursor)) {
-        return false;
-      }
-    } else if (!geometry_changed) {
-      return true;
-    }
-    memcpy(image->size, size, sizeof(size));
-    memcpy(image->hotspot, hotspot, sizeof(hotspot));
-    output_effects_damage_cursor(effects);
+  } else if (!geometry_changed) {
     return true;
   }
-  return false;
+  memcpy(image->size, size, sizeof(size));
+  memcpy(image->hotspot, hotspot, sizeof(hotspot));
+  effects->sprite_dirty = true;
+  output_effects_damage_cursor(effects);
+  return true;
 }
 
-void output_effects_update_cursor_image(struct scene_output_effects* effects) {
+void output_effects_update_cursor_image(struct scene_output_effects* effects, bool software) {
   // Trails may reuse their last image. A live sprite must disappear when the
   // client clears the pointer, and fall back to wlroots on a failed copy.
   const bool ready = update_cursor_image(effects) && is_sprite(effects->cursor);
-  if (ready != effects->sprite_ready) {
-    effects->sprite_ready = ready;
+  const bool was_ready = effects->sprite_ready;
+  const bool had_plane = effects->sprite_plane != NULL;
+  effects->sprite_ready = ready;
+  sprite_plane_update(effects, software);
+  if (ready != was_ready || had_plane != (effects->sprite_plane != NULL)) {
+    // Erase the software sprite even when promotion happens at rest.
     output_effects_damage_cursor(effects);
   }
 }
@@ -339,6 +350,7 @@ void wlr_scene_output_set_effect_time(struct wlr_scene_output* output, uint64_t 
     return;
   }
   if (effects->motion_count > 0) {
+    effects->sprite_dirty = true;
     output_effects_damage_cursor(effects);
   }
   const unsigned lifetime = fx_effect_shader_reads(effects->cursor, "umbriel_pointer_path") ? 2000u : 300u;
@@ -399,13 +411,12 @@ void wlr_scene_output_set_cursor_effect(
     return;
   }
   output_effects_damage_cursor(effects);
+  effects->sprite_dirty = true;
+  if (effects->cursor != shader || effects->cursor_radius != radius) {
+    sprite_plane_reset(effects, is_sprite(shader));
+  }
   // Pointer updates are dropped without a program, so a new one waits for the next push.
   if (effects->cursor != shader) {
-    // Hold our own software lock so the hardware plane cannot draw the
-    // original above a replacement. Other users (zoom, HDR) retain theirs.
-    if (is_sprite(effects->cursor) != is_sprite(shader)) {
-      wlr_output_lock_software_cursors(output->output, is_sprite(shader));
-    }
     effects->sprite_ready = false;
     // A metadata-only program can leave a nonzero size with no texture.
     if (shader == NULL || shader->cursor_tex < 0 || effects->cursor_image.image.texture == NULL) {
@@ -477,8 +488,11 @@ void wlr_scene_output_set_effect_pointer(struct wlr_scene_output* output, double
   if (effects->pointer_visible == shown && effects->pointer_x == lx && effects->pointer_y == ly) {
     return;
   }
-  output_effects_damage_cursor(effects);
+  if (effects->sprite_plane == NULL) {
+    output_effects_damage_cursor(effects);
+  }
   if (effects->pointer_visible && !shown) {
+    effects->sprite_status = SPRITE_PLANE_READY;
     fx_animation_history_reset(&effects->cursor_history);
   }
   if (!shown) {
@@ -502,11 +516,17 @@ void wlr_scene_output_set_effect_pointer(struct wlr_scene_output* output, double
     effects->motion[count].y = ly;
     effects->motion[count].time = effects->motion_time;
     effects->motion_count = count + 1;
+    effects->sprite_dirty = true;
   }
   effects->pointer_x = lx;
   effects->pointer_y = ly;
   effects->pointer_visible = shown;
-  output_effects_damage_cursor(effects);
+  if (effects->sprite_plane != NULL) {
+    sprite_plane_move(effects);
+  }
+  if (effects->sprite_plane == NULL) {
+    output_effects_damage_cursor(effects);
+  }
 }
 
 bool output_effects_active(const struct scene_output_effects* effects) {
@@ -599,11 +619,18 @@ static bool render_output_effect(
   return true;
 }
 
-static bool render_cursor_program(struct scene_output_effects* effects, const struct render_data* data) {
-  const struct wlr_box box = output_effects_cursor_box(effects, data->logical.width, data->logical.height);
+bool render_cursor_program(struct scene_output_effects* effects, const struct render_data* data, bool plane) {
+  struct wlr_box box = output_effects_cursor_box(effects, data->logical.width, data->logical.height);
+  // Plane motion is pixel aligned by the backend. Keep the click point fixed
+  // in its texture so a static shader only needs a move on pointer motion.
+  const double origin_x = plane ? effects->pointer_x - effects->cursor_radius : effects->output->x + box.x;
+  const double origin_y = plane ? effects->pointer_y - effects->cursor_radius : effects->output->y + box.y;
+  if (plane) {
+    box.x = box.y = 0;
+  }
   const float pointer[2] = {
-      box.width > 0 ? (float)((effects->pointer_x - effects->output->x - box.x) / box.width) : 0,
-      box.height > 0 ? (float)((effects->pointer_y - effects->output->y - box.y) / box.height) : 0,
+      box.width > 0 ? (float)((effects->pointer_x - origin_x) / box.width) : 0,
+      box.height > 0 ? (float)((effects->pointer_y - origin_y) / box.height) : 0,
   };
   struct fx_animation_parameters parameters = effects->cursor_parameters;
   struct fx_uniform* count = fx_parameters_add_uniform(&parameters, "umbriel_pointer_count", FX_UNIFORM_INT, 1);
@@ -612,8 +639,8 @@ static bool render_cursor_program(struct scene_output_effects* effects, const st
   if (count != NULL && history != NULL) {
     count->ints[0] = effects->motion_count;
     for (unsigned i = 0; i < effects->motion_count; ++i) {
-      path.points[i][0] = (effects->motion[i].x - effects->output->x - box.x) / box.width;
-      path.points[i][1] = (effects->motion[i].y - effects->output->y - box.y) / box.height;
+      path.points[i][0] = (effects->motion[i].x - origin_x) / box.width;
+      path.points[i][1] = (effects->motion[i].y - origin_y) / box.height;
       path.points[i][2] = (effects->motion_time - effects->motion[i].time) / 1000.0f;
       path.points[i][3] = (effects->motion[i].time % 60000) / 1000.0f;
       if (i < 8) {
@@ -634,13 +661,15 @@ void render_output_effects(struct scene_output_effects* effects, const struct re
       effects->screen, &effects->screen_parameters, &effects->screen_history, &whole, NULL, NULL, data
   );
   if (effects->cursor != NULL && effects->pointer_visible && !is_sprite(effects->cursor)) {
-    render_cursor_program(effects, data);
+    render_cursor_program(effects, data, false);
   }
 }
 
 void render_output_cursors(struct scene_output_effects* effects, const struct render_data* data) {
   if (effects != NULL && is_sprite(effects->cursor) && (!data->effect_capture || data->include_capture_effects)) {
-    if (!effects->pointer_visible || (effects->sprite_ready && render_cursor_program(effects, data))) {
+    if (!effects->pointer_visible
+        || effects->sprite_plane != NULL
+        || (effects->sprite_ready && render_cursor_program(effects, data, false))) {
       return;
     }
   }

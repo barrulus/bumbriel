@@ -132,7 +132,10 @@ bool expand_damage_to_effects(
     screen_box = (struct wlr_box){.width = data->logical.width, .height = data->logical.height};
     effect_buffer_box(&screen_box, data);
   }
-  if (output_effects != NULL && output_effects->cursor != NULL && output_effects->pointer_visible) {
+  if (output_effects != NULL
+      && output_effects->cursor != NULL
+      && output_effects->pointer_visible
+      && output_effects->sprite_plane == NULL) {
     cursor_box = output_effects_cursor_box(output_effects, data->logical.width, data->logical.height);
     effect_buffer_box(&cursor_box, data);
   }

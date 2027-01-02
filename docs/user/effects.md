@@ -372,7 +372,17 @@ Select it with `umbriel msg effect-cursor-set ring`. Return premultiplied RGBA. 
 - `umbriel_cursor_shape` is the integer Wayland `cursor-shape-v1` value for a recognised name. Common values include default (1), link (4), text (9), grabbing (17) and resize (18–31). An unnamed client surface or unknown name gives 0. The shader chooses how to handle these images.
 - `radius` is 1–512 logical pixels and defaults to 64 for sprites. The canvas stays fixed at `2 * radius + 1` per side and clips at the output edge. Convert a motion sample to local pixels with `(sample.xy - umbriel_pointer) * umbriel_size`. Time, palette, audio and motion inputs work as for other cursor effects. Sprites cannot sample the desktop, incoming scene or previous frame.
 
-The compositor keeps ownership, input and hotspot handling unchanged. A hidden or cleared cursor suppresses the sprite. A compile error or failed source copy falls back to the ordinary cursor. Sprite mode uses software composition so the hardware plane cannot show a second pointer. Disabling the preset releases its software cursor lock.
+The compositor keeps ownership, input and hotspot handling unchanged. A hidden or cleared cursor suppresses the sprite. A compile error or failed source copy falls back to the ordinary cursor.
+
+#### Hardware and software cursors
+
+With [`input.cursor.hardware_cursor = true`](pointer-and-focus.md) (the default), Bumbriel renders the shader into a transparent GPU buffer and asks each output to present it on its cursor plane. Static sprites reuse the image as you move. Changing the source image for a recolouring shader, changing uniforms or updating motion history redraws it.
+
+The whole canvas must fit the plane. At scale 1, Prism uses 63 × 63 pixels (`radius = 31`), so it fits a 64 × 64 plane. At scale 2 it needs 126 × 126. Duotone keeps a larger radius of 64 to accommodate client images, so it needs at least 129 × 129 at scale 1. For smaller cursors, reduce the radius in a local copy of the preset. Allow room on every side of the hotspot or the image will clip.
+
+If the plane is too small or the driver rejects it, the same shader runs in software composition. Zoom, HDR, output colour transforms, audio input, headless outputs and captures that require a software cursor also use composition. Set `hardware_cursor = false` under `[input.cursor]` to force it. A hardware sprite still keeps the source pointer available to the compositor, so it does not enable direct scanout.
+
+When an output wakes, Bumbriel draws the sprite in software for the first frame, then uploads it again even if the pointer stays still. If a frame commit fails after a new sprite upload, Bumbriel waits for a successful software frame before retrying the plane once. A second rejection keeps the sprite in software until conditions change.
 
 Screencopy and image-copy captures follow `effects.in_capture`. With the default `false`, a captured software pointer keeps its original appearance. Native screenshots that request a separate pointer image use the original image.
 
