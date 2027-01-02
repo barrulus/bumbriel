@@ -321,13 +321,13 @@ Cursor shaders can stamp the current themed or client-provided cursor at earlier
 - `umbriel_cursor_size` and `umbriel_cursor_hotspot` are `vec2` values in logical pixels. The hotspot is measured from the top left. Both values start at zero. Choose a `radius` large enough to fit the whole image around the hotspot.
 - `umbriel_cursor_image` is the raw `sampler2D` with straight alpha, SDR-encoded RGB and the origin at the top left. Check `umbriel_cursor_size.x > 0.0` before sampling it directly. Use `#ifdef UMBRIEL_CURSOR_IMAGE` to guard these inputs on older builds.
 
-Each output keeps one copy only while the selected shader samples the image. Motion reuses it. A shape change updates the entire trail, including earlier samples. Clearing the cursor or failing to copy it (for example, if either dimension exceeds 1024 physical pixels) preserves the last successful image and hotspot. Hiding the pointer still hides the effect and clears motion history. Sampling leaves the hardware cursor available. As with other cursor effects, `in_capture` controls whether recordings include the trail.
+Each output keeps one copy only while the selected shader samples the image. Motion reuses it. A shape change updates the entire trail, including earlier samples. Clearing the cursor or failing to copy it (for example, if either dimension exceeds 1024 physical pixels) preserves the last successful image and hotspot. Hiding the pointer still hides the effect and clears motion history. Sampling in a trail leaves the hardware cursor available. As with other cursor effects, `in_capture` controls whether recordings include the trail.
 
 ### Shader cursors
 
 In Bumbriel, set `sprite = true` on a cursor preset to draw the visible pointer in GLSL. The bundled [prism](../../examples/effects/cursor/prism/shader.glsl) draws a folded arrow with variants for links, text and resize handles. [Duotone](../../examples/effects/cursor/duotone/shader.glsl) recolours the current theme or client image, preserving its transparency.
 
-For a NixOS module installation, add the files to your existing includes and select one preset.
+Add both presets to your existing includes and select one under `[effects]`. This example uses the NixOS module paths. For an installation under `/usr`, replace `/run/current-system/sw/share` with `/usr/share`.
 
 ```toml
 [include]
